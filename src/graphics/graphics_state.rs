@@ -8,7 +8,7 @@ use crate::graphics::{
 
 pub(crate) const FONT_SIZE: usize = 8 * 256;
 // TODO: create a default font file using some kind of bitmap drawing program.
-pub(crate) const DEFAULT_FONT: [u8; FONT_SIZE] = [0; FONT_SIZE];
+pub(crate) const DEFAULT_FONT: &[u8; FONT_SIZE] = include_bytes!("font.bin");
 
 mod draw_flags {
     /// Whether the transparency color applies to the fill pattern.

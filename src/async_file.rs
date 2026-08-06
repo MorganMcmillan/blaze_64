@@ -5,11 +5,17 @@ use tokio::{
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, Stderr, Stdin, Stdout, stderr, stdin, stdout},
 };
 
+use crate::{
+    cell::mut_cell::MutCell,
+    kernel::{Kernel, Pid},
+};
+
 pub enum FileError {
     CannotRead,
     CannotWrite,
     CannotSeek,
     InvalidSeekOption,
+    ProcessClosed,
     Other,
 }
 
@@ -20,6 +26,12 @@ pub enum AsyncFile {
     Stdout(Stdout),
     Stderr(Stderr),
     File(File),
+    ByteBuffer {
+        process: Pid,
+        address: i32,
+        len: u32,
+        cursor: u32,
+    },
 }
 
 unsafe impl Send for AsyncFile {}
@@ -33,7 +45,7 @@ fn get_error(error: std::io::Error) -> FileError {
     }
 }
 
-impl AsyncFile {
+impl<T> AsyncFile {
     pub fn stdin() -> Self {
         Self::Stdin(stdin())
     }
@@ -46,34 +58,84 @@ impl AsyncFile {
         Self::Stderr(stderr())
     }
 
-    pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize, FileError> {
+    pub fn byte_buffer(process: Pid, address: i32, len: u32) -> Self {
+        Self::ByteBuffer {
+            process,
+            address,
+            len,
+            cursor: 0,
+        }
+    }
+
+    pub async fn read(
+        &mut self,
+        buf: &mut [u8],
+        kernel: &MutCell<Kernel<T>>,
+    ) -> Result<usize, FileError> {
         match self {
             Self::Null => Ok(0),
             Self::Stdin(stdin) => stdin.read(buf).await.map_err(get_error),
             Self::File(file) => file.read(buf).await.map_err(get_error),
+            Self::ByteBuffer {
+                process,
+                address,
+                len,
+                cursor,
+            } => {
+                todo!()
+            }
             _ => Err(FileError::CannotRead),
         }
     }
 
-    pub async fn read_to_end(&mut self, buf: &mut Vec<u8>) -> Result<usize, FileError> {
+    pub async fn read_to_end(
+        &mut self,
+        buf: &mut Vec<u8>,
+        kernel: &MutCell<Kernel<T>>,
+    ) -> Result<usize, FileError> {
         match self {
             Self::Null => Ok(0),
             Self::Stdin(stdin) => stdin.read_to_end(buf).await.map_err(get_error),
             Self::File(file) => file.read_to_end(buf).await.map_err(get_error),
+            Self::ByteBuffer {
+                process,
+                address,
+                len,
+                cursor,
+            } => {
+                todo!()
+            }
             _ => Err(FileError::CannotRead),
         }
     }
 
-    pub async fn write(&mut self, src: &[u8]) -> Result<usize, FileError> {
+    pub async fn write(
+        &mut self,
+        src: &[u8],
+        kernel: &MutCell<Kernel<T>>,
+    ) -> Result<usize, FileError> {
         match self {
             Self::Null => Ok(src.len()),
             Self::Stdout(stdout) => stdout.write(src).await.map_err(get_error),
             Self::Stderr(stderr) => stderr.write(src).await.map_err(get_error),
+            Self::ByteBuffer {
+                process,
+                address,
+                len,
+                cursor,
+            } => {
+                todo!()
+            }
             _ => Err(FileError::CannotWrite),
         }
     }
 
-    pub async fn seek(&mut self, offset: i64, from: u8) -> Result<u64, FileError> {
+    pub async fn seek(
+        &mut self,
+        offset: i64,
+        from: u8,
+        kernel: &MutCell<Kernel<T>>,
+    ) -> Result<u64, FileError> {
         let seek_from = match from {
             0 => SeekFrom::Start(offset as u64),
             1 => SeekFrom::End(offset),
@@ -84,6 +146,14 @@ impl AsyncFile {
         match self {
             Self::Null => Ok(0),
             Self::File(file) => file.seek(seek_from).await.map_err(get_error),
+            Self::ByteBuffer {
+                process,
+                address,
+                len,
+                cursor,
+            } => {
+                todo!()
+            }
             _ => Err(FileError::CannotSeek),
         }
     }

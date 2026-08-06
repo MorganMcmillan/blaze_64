@@ -19,5 +19,3 @@ linker.func_wrap(name, "log_message", move |ctx: ProcessContext<T>, msg_ptr: i32
     ctx.data().kernel.get_driver::<Logger>(id).log(message);
 })?;
 ```
-```
-```
