@@ -3,10 +3,20 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use rodio::nz;
+use sdl2::audio::AudioCallback;
 
-pub const SAMPLE_RATE: u32 = 44100;
+pub const SAMPLE_RATE: i32 = 44100;
 const MAX_SAMPLES: usize = 32768;
+
+fn split_sample(sample: u8, left_volume: u8, right_volue: u8) -> (u8, u8) {
+    fn scale_sample(sample: u8, volume: u8) -> u8 {
+        ((sample as u32 * volume as u32) / 255) as u8
+    }
+    (
+        scale_sample(sample, left_volume),
+        scale_sample(sample, right_volue),
+    )
+}
 
 pub struct SampleQueue {
     buffer: [u8; MAX_SAMPLES],
@@ -26,10 +36,6 @@ impl SampleQueue {
         }
     }
 
-    pub fn new_arc() -> Arc<Mutex<Self>> {
-        Arc::new(Mutex::new(Self::new()))
-    }
-
     fn push(&mut self, sample: u8) -> bool {
         if self.length == MAX_SAMPLES as u16 {
             return false;
@@ -42,9 +48,22 @@ impl SampleQueue {
         true
     }
 
+    fn pop(&mut self) -> Option<u8> {
+        if self.length == 0 {
+            return None;
+        }
+
+        let value = self.buffer[self.tail as usize];
+
+        self.tail = (self.tail + 1) % MAX_SAMPLES as u16;
+        self.length -= 1;
+
+        Some(value)
+    }
+
     /// Pushes a two-channel audio sample, making sure not to drop any samples when there is no
     /// space in the queue
-    pub fn push_sample(&mut self, left: u8, right: u8) -> bool {
+    fn push_sample(&mut self, left: u8, right: u8) -> bool {
         if let Some(skipped_right) = self.skipped_right {
             if self.push(skipped_right) {
                 self.skipped_right = None;
@@ -64,62 +83,28 @@ impl SampleQueue {
 
         true
     }
+
+    pub fn play(&mut self, samples: &[u8], left_volume: u8, right_volue: u8) -> usize {
+        for (i, &sample) in samples.iter().enumerate() {
+            let (left, right) = split_sample(sample, left_volume, right_volue);
+            if !self.push_sample(left, right) {
+                return i;
+            }
+        }
+
+        samples.len()
+    }
 }
 
 unsafe impl Send for SampleQueue {}
 unsafe impl Sync for SampleQueue {}
 
-impl Iterator for SampleQueue {
-    type Item = rodio::Sample;
+impl AudioCallback for SampleQueue {
+    type Channel = u8;
 
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.length == 0 {
-            return Some(0.0);
+    fn callback(&mut self, out: &mut [Self::Channel]) {
+        for out_sample in out.iter_mut() {
+            *out_sample = self.pop().unwrap_or(0);
         }
-
-        let sample = self.buffer[self.tail as usize];
-
-        self.tail = (self.tail + 1) % MAX_SAMPLES as u16;
-        self.length -= 1;
-
-        Some(sample as rodio::Sample / 255.0)
-    }
-}
-
-pub struct WeakWrapper(Weak<Mutex<SampleQueue>>);
-
-impl WeakWrapper {
-    pub fn new(original: &Arc<Mutex<SampleQueue>>) -> Self {
-        Self(Arc::downgrade(original))
-    }
-}
-
-impl Iterator for WeakWrapper {
-    type Item = rodio::Sample;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.0.upgrade()?.lock().ok()?.next()
-    }
-}
-
-impl rodio::Source for WeakWrapper {
-    fn current_span_len(&self) -> Option<usize> {
-        if self.0.upgrade().is_some() {
-            None
-        } else {
-            Some(0)
-        }
-    }
-
-    fn channels(&self) -> rodio::ChannelCount {
-        nz!(2)
-    }
-
-    fn sample_rate(&self) -> rodio::SampleRate {
-        NonZeroU32::new(SAMPLE_RATE).unwrap()
-    }
-
-    fn total_duration(&self) -> Option<std::time::Duration> {
-        None
     }
 }

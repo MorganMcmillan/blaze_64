@@ -1,6 +1,7 @@
 #![allow(static_mut_refs)]
 
 use blaze_64::byte_builder::ByteBuilder;
+use sdl2::AudioSubsystem;
 use sdl2::event::Event;
 use sdl2::render::Canvas;
 use sdl2::video::Window;
@@ -19,6 +20,7 @@ use blaze_64::kernel::Kernel;
 pub struct SdlUserdata {
     pub window: Window,
     pub canvas: Canvas<Window>,
+    pub audio: AudioSubsystem,
     pub mouse_x: i32,
     pub mouse_y: i32,
 }
@@ -70,6 +72,7 @@ async fn main() -> wasmtime::Result<()> {
     let mut userdata = SdlUserdata {
         window,
         canvas,
+        audio: sdl_context.audio().unwrap(),
         mouse_x: 0,
         mouse_y: 0,
     };
@@ -88,7 +91,6 @@ async fn main() -> wasmtime::Result<()> {
 
         'running: loop {
             for event in event_pump.poll_iter() {
-                // TODO: add event handlers for input
                 match event {
                     Event::Quit { .. }
                     | Event::KeyDown {

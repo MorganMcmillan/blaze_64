@@ -9,20 +9,24 @@ use blaze_64::{
     system_functions,
 };
 use sample_queue::SampleQueue;
+use sdl2::audio::{AudioDevice, AudioSpecDesired};
 use std::{
     any::Any,
+    ops::DerefMut,
     sync::{Arc, Mutex},
 };
 
-pub struct AudioState {
-    handle: MixerDeviceSink,
-}
+const AUDIO_SPEC: AudioSpecDesired = AudioSpecDesired {
+    freq: Some(sample_queue::SAMPLE_RATE),
+    channels: Some(2),
+    samples: None,
+};
+
+pub struct AudioState {}
 
 impl AudioState {
     pub fn new() -> Self {
-        let handle = rodio::DeviceSinkBuilder::open_default_sink().unwrap();
-
-        Self { handle }
+        Self {}
     }
 }
 
@@ -33,10 +37,16 @@ impl Driver<SdlUserdata> for AudioState {
 
     fn update(&mut self, _kernel: &'static MutCell<Kernel<SdlUserdata>>, _: &mut SdlUserdata) {}
 
-    fn create_process_state(&mut self) -> Option<Box<dyn Any + Send>> {
-        Some(Box::new(ProcessAudioState::new(Player::connect_new(
-            self.handle.mixer(),
-        ))))
+    fn create_process_state(
+        &mut self,
+        _: &'static MutCell<Kernel<SdlUserdata>>,
+        userdata: &mut SdlUserdata,
+    ) -> Option<Box<dyn Any + Send>> {
+        let device = userdata
+            .audio
+            .open_playback(None, &AUDIO_SPEC, |spec| SampleQueue::new())
+            .unwrap();
+        Some(Box::new(ProcessAudioState::new(device)))
     }
 
     fn register_functions(
@@ -63,6 +73,9 @@ impl Driver<SdlUserdata> for AudioState {
                 ctx.data_mut()
                     .get_driver_state_mut::<ProcessAudioState>(id)
                     .unwrap()
+                    .device
+                    .lock()
+                    .deref_mut()
                     .play(sound, left_volume, right_volume) as u32
             },
         )?;
@@ -77,41 +90,11 @@ impl Driver<SdlUserdata> for AudioState {
 
 #[allow(unused)]
 pub struct ProcessAudioState {
-    player: Player,
-    sample_buffer: Arc<Mutex<SampleQueue>>,
+    device: AudioDevice<SampleQueue>,
 }
 
 impl ProcessAudioState {
-    pub fn new(player: Player) -> Self {
-        let sample_buffer = SampleQueue::new_arc();
-        player.append(WeakWrapper::new(&sample_buffer));
-        Self {
-            player,
-            sample_buffer,
-        }
+    pub fn new(device: AudioDevice<SampleQueue>) -> Self {
+        Self { device }
     }
-
-    pub fn play(&mut self, samples: &[u8], left_volume: u8, right_volue: u8) -> usize {
-        let Ok(mut sample_buffer) = self.sample_buffer.lock() else {
-            return 0;
-        };
-
-        for (i, &sample) in samples.iter().enumerate() {
-            let (left, right) = split_sample(sample, left_volume, right_volue);
-            if !sample_buffer.push_sample(left, right) {
-                return i;
-            }
-        }
-        samples.len()
-    }
-}
-
-fn split_sample(sample: u8, left_volume: u8, right_volue: u8) -> (u8, u8) {
-    fn scale_sample(sample: u8, volume: u8) -> u8 {
-        ((sample as u32 * volume as u32) / 255) as u8
-    }
-    (
-        scale_sample(sample, left_volume),
-        scale_sample(sample, right_volue),
-    )
 }
