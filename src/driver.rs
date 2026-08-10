@@ -18,11 +18,16 @@ pub trait Driver<T: 'static>: Any {
     /// Update this driver's state whenever the kernel's update executes.
     fn update(&mut self, kernel: &'static MutCell<Kernel<T>>, userdata: &mut T);
 
-    // Creates an optional per-process state.
-    fn create_process_state(&mut self) -> Option<Box<dyn Any + Send>> {
+    /// Creates an optional per-process state.
+    fn create_process_state(
+        &mut self,
+        kernel: &'static MutCell<Kernel<T>>,
+        userdata: &mut T,
+    ) -> Option<Box<dyn Any + Send>> {
         None
     }
 
-    // Used to access the concrete type of this driver.
+    /// Used to access the concrete type of this driver.
+    /// Just write `self`.
     fn as_any(&mut self) -> &mut dyn Any;
 }
