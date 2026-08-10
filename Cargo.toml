@@ -1,0 +1,11 @@
+[package]
+name = "blaze_64_pc"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+app_dirs2 = "2.5.5"
+tokio = "1.53.1"
+blaze_64 = { path = "/home/morgan/projects/blaze_64/" }
+wasmtime = "47.0.3"
+sdl2 = "0.38.0"
