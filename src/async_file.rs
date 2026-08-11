@@ -19,6 +19,14 @@ pub enum FileError {
     Other,
 }
 
+struct ByteQueue {
+    process: Pid,
+    address: i32,
+    len: u32,
+    tail: u32,
+    queue_length: u32,
+}
+
 pub enum AsyncFile {
     /// Represents no file. Reading and writing does nothing.
     Null,
@@ -26,12 +34,7 @@ pub enum AsyncFile {
     Stdout(Stdout),
     Stderr(Stderr),
     File(File),
-    ByteBuffer {
-        process: Pid,
-        address: i32,
-        len: u32,
-        cursor: u32,
-    },
+    ByteQueue(ByteQueue),
 }
 
 unsafe impl Send for AsyncFile {}
@@ -59,12 +62,13 @@ impl<T> AsyncFile {
     }
 
     pub fn byte_buffer(process: Pid, address: i32, len: u32) -> Self {
-        Self::ByteBuffer {
+        Self::ByteQueue(ByteQueue {
             process,
             address,
             len,
-            cursor: 0,
-        }
+            tail: 0,
+            queue_length: 0,
+        })
     }
 
     pub async fn read(
@@ -76,12 +80,7 @@ impl<T> AsyncFile {
             Self::Null => Ok(0),
             Self::Stdin(stdin) => stdin.read(buf).await.map_err(get_error),
             Self::File(file) => file.read(buf).await.map_err(get_error),
-            Self::ByteBuffer {
-                process,
-                address,
-                len,
-                cursor,
-            } => {
+            Self::ByteQueue(buffer) => {
                 todo!()
             }
             _ => Err(FileError::CannotRead),
@@ -97,12 +96,7 @@ impl<T> AsyncFile {
             Self::Null => Ok(0),
             Self::Stdin(stdin) => stdin.read_to_end(buf).await.map_err(get_error),
             Self::File(file) => file.read_to_end(buf).await.map_err(get_error),
-            Self::ByteBuffer {
-                process,
-                address,
-                len,
-                cursor,
-            } => {
+            Self::ByteQueue(buffer) => {
                 todo!()
             }
             _ => Err(FileError::CannotRead),
@@ -118,12 +112,7 @@ impl<T> AsyncFile {
             Self::Null => Ok(src.len()),
             Self::Stdout(stdout) => stdout.write(src).await.map_err(get_error),
             Self::Stderr(stderr) => stderr.write(src).await.map_err(get_error),
-            Self::ByteBuffer {
-                process,
-                address,
-                len,
-                cursor,
-            } => {
+            Self::ByteQueue(buffer) => {
                 todo!()
             }
             _ => Err(FileError::CannotWrite),
@@ -146,14 +135,6 @@ impl<T> AsyncFile {
         match self {
             Self::Null => Ok(0),
             Self::File(file) => file.seek(seek_from).await.map_err(get_error),
-            Self::ByteBuffer {
-                process,
-                address,
-                len,
-                cursor,
-            } => {
-                todo!()
-            }
             _ => Err(FileError::CannotSeek),
         }
     }
