@@ -1,4 +1,4 @@
-fn draw_all_colors(framebuffer: &mut [u8; screen::SCREEN_SIZE], offset: u8) {
+fn draw_all_colors(framebuffer: &mut [u8; screen::SCREEN_AREA], offset: u8) {
     for (i, pixel) in framebuffer.iter_mut().enumerate() {
         *pixel = (i as u8).wrapping_add(offset);
     }
@@ -6,7 +6,7 @@ fn draw_all_colors(framebuffer: &mut [u8; screen::SCREEN_SIZE], offset: u8) {
 
 #[unsafe(no_mangle)]
 fn run() -> i32 {
-    let mut framebuffer = [0u8; screen::SCREEN_SIZE];
+    let mut framebuffer = [0u8; screen::SCREEN_AREA];
     let mut offset = 0u8;
     loop {
         draw_all_colors(&mut framebuffer, offset);

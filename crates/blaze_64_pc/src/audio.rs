@@ -70,9 +70,13 @@ impl Driver<SdlUserdata> for AudioState {
 
                 let sound = system_functions::get_memory(&ctx, sound_ptr, sound_len);
 
-                ctx.data_mut()
-                    .get_driver_state_mut::<ProcessAudioState>(id)
-                    .unwrap()
+                // No state until the first kernel update after the process starts
+                let Some(state) = ctx.data_mut().get_driver_state_mut::<ProcessAudioState>(id)
+                else {
+                    return 0;
+                };
+
+                state
                     .device
                     .lock()
                     .deref_mut()

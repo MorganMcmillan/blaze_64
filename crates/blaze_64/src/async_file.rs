@@ -48,7 +48,7 @@ fn get_error(error: std::io::Error) -> FileError {
     }
 }
 
-impl<T> AsyncFile {
+impl AsyncFile {
     pub fn stdin() -> Self {
         Self::Stdin(stdin())
     }
@@ -71,7 +71,7 @@ impl<T> AsyncFile {
         })
     }
 
-    pub async fn read(
+    pub async fn read<T>(
         &mut self,
         buf: &mut [u8],
         kernel: &MutCell<Kernel<T>>,
@@ -87,7 +87,7 @@ impl<T> AsyncFile {
         }
     }
 
-    pub async fn read_to_end(
+    pub async fn read_to_end<T>(
         &mut self,
         buf: &mut Vec<u8>,
         kernel: &MutCell<Kernel<T>>,
@@ -103,7 +103,7 @@ impl<T> AsyncFile {
         }
     }
 
-    pub async fn write(
+    pub async fn write<T>(
         &mut self,
         src: &[u8],
         kernel: &MutCell<Kernel<T>>,
@@ -119,7 +119,7 @@ impl<T> AsyncFile {
         }
     }
 
-    pub async fn seek(
+    pub async fn seek<T>(
         &mut self,
         offset: i64,
         from: u8,

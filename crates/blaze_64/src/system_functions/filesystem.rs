@@ -222,13 +222,15 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "seek",
         |mut ctx: ProcessContext<T>, (fd, offset, from): (i32, i32, i32)| {
             Box::new(async move {
+                let kernel = ctx.data().kernel;
+
                 let Some(file) = ctx.data_mut().get_file(Id::from_i32(fd)) else {
                     return -2;
                 };
 
                 match file
                     .borrow_static()
-                    .seek(offset as i64, from as u8, ctx.data.kernel)
+                    .seek(offset as i64, from as u8, kernel)
                     .await
                 {
                     Ok(new_offset) => new_offset as i32,

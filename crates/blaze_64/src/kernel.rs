@@ -54,6 +54,8 @@ pub struct Kernel<T: 'static> {
     pub drivers: Vec<Box<dyn Driver<T>>>,
     // A sparse map of Pids to processes
     pub processes: IdStore<WasmProcess<T>>,
+    // Processes still waiting for their driver states, which need `userdata` from `update`
+    pending_driver_states: Vec<Pid>,
     // A map of process names to Pids
     process_names: HashMap<Box<str>, Pid>,
     current_event: Option<NonNull<Event>>,
@@ -110,6 +112,7 @@ impl<T: 'static> Kernel<T> {
             engine,
             drivers,
             processes: IdStore::new(),
+            pending_driver_states: Vec::new(),
             process_names: HashMap::new(),
             current_event: None,
             interned_event_names: StringInterner::new(),
@@ -247,7 +250,7 @@ impl<T: 'static> Kernel<T> {
                 .clone()
         };
 
-        let mut process = Process::new(
+        let process = Process::new(
             kernel,
             parent,
             args,
@@ -258,12 +261,6 @@ impl<T: 'static> Kernel<T> {
             stdout,
             stderr,
         );
-
-        for (id, driver) in kernel.borrow_static().drivers.iter_mut().enumerate() {
-            if let Some(process_state) = driver.create_process_state() {
-                process.add_driver_state(id, process_state);
-            }
-        }
 
         let wasm_process = match WasmProcess::new(kernel, binary, &kernel.engine, process).await {
             Ok(w) => w,
@@ -282,6 +279,7 @@ impl<T: 'static> Kernel<T> {
             .store
             .data_mut()
             .set_pid(pid);
+        kernel.borrow_static().pending_driver_states.push(pid);
 
         // If not root process:
         if parent.index() != 0 {
@@ -310,8 +308,28 @@ impl<T: 'static> Kernel<T> {
     }
 
     pub fn update(kernel: &'static MutCell<Self>, userdata: &mut T) {
+        Self::create_pending_driver_states(kernel, userdata);
         for driver in kernel.borrow_static().drivers.iter_mut() {
             driver.update(kernel, userdata);
+        }
+    }
+
+    fn create_pending_driver_states(kernel: &'static MutCell<Self>, userdata: &mut T) {
+        for pid in std::mem::take(&mut kernel.borrow_static().pending_driver_states) {
+            // The process may have been deleted since it was queued
+            let Some(process) = kernel.borrow_static().get_process_mut(pid) else {
+                continue;
+            };
+            let process = process.store.data_mut();
+            for (id, driver) in kernel.borrow_static().drivers.iter_mut().enumerate() {
+                // A reused pid can be queued twice
+                if process.driver_states.contains_key(&id) {
+                    continue;
+                }
+                if let Some(state) = driver.create_process_state(kernel, userdata) {
+                    process.add_driver_state(id, state);
+                }
+            }
         }
     }
 
@@ -569,6 +587,69 @@ impl<T: 'static> Kernel<T> {
 mod tests {
     use super::*;
     use std::io;
+
+    struct StateDriver;
+
+    impl Driver<u32> for StateDriver {
+        fn name(&self) -> &'static str {
+            "driver_state"
+        }
+
+        fn register_functions(&self, _: &mut ProcessLinker<u32>, _: usize) -> wasmtime::Result<()> {
+            Ok(())
+        }
+
+        fn update(&mut self, _: &'static MutCell<Kernel<u32>>, _: &mut u32) {}
+
+        fn create_process_state(
+            &mut self,
+            _: &'static MutCell<Kernel<u32>>,
+            created: &mut u32,
+        ) -> Option<Box<dyn std::any::Any + Send>> {
+            *created += 1;
+            Some(Box::new(*created))
+        }
+
+        fn as_any(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[tokio::test]
+    async fn driver_state_is_created_once_on_next_update() {
+        let root_dir = std::env::temp_dir().join("blaze_64_driver_state_test");
+        std::fs::create_dir_all(&root_dir).unwrap();
+        // wasmtime accepts the text format, so no compiled fixture is needed
+        std::fs::write(root_dir.join("empty.wasm"), "(module)").unwrap();
+
+        let kernel: &'static MutCell<Kernel<u32>> = Box::leak(Box::new(MutCell::new(
+            Kernel::new(&root_dir, vec![Box::new(StateDriver)]),
+        )));
+        let null = || Arc::new(MutCell::new(AsyncFile::Null));
+        let pid = Kernel::create_process(
+            kernel,
+            "empty.wasm",
+            Pid::default(),
+            Box::new([]),
+            null(),
+            null(),
+            null(),
+        )
+        .await
+        .ok()
+        .expect("process should be created");
+        let state = || {
+            let process = kernel.borrow_static().get_process_mut(pid).unwrap();
+            process.store.data().get_driver_state::<u32>(0).copied()
+        };
+        let mut created = 0;
+
+        assert_eq!(state(), None);
+        Kernel::update(kernel, &mut created);
+        Kernel::update(kernel, &mut created);
+        assert_eq!(state(), Some(1));
+        assert_eq!(created, 1);
+    }
 
     #[test]
     fn move_file_works() -> io::Result<()> {
