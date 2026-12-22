@@ -82,19 +82,24 @@ impl<T> IdStore<T> {
     /// Gets the data associated with this Id.
     pub fn data(&self, id: Id) -> Option<&T> {
         self.dense_array
-            .get(id.index() as usize)
+            .get(Self::slot(id)?)
             .and_then(|i| i.1.as_ref())
     }
 
     /// Mutably gets the data associated with this Id.
     pub fn data_mut(&mut self, id: Id) -> Option<&mut T> {
         self.dense_array
-            .get_mut(id.index() as usize - 1)
+            .get_mut(Self::slot(id)?)
             .and_then(|i| i.1.as_mut())
     }
 
+    /// Position of `id` in the dense array. `None` for the invalid id 0.
+    fn slot(id: Id) -> Option<usize> {
+        (id.index() as usize).checked_sub(1)
+    }
+
     fn get_dense_index(&self, id: Id) -> Option<usize> {
-        self.dense_array.get(id.index() as usize - 1).map(|i| i.0)
+        self.dense_array.get(Self::slot(id)?).map(|i| i.0)
     }
 
     fn set_dense_index(&mut self, id: Id, index: usize) {
@@ -139,5 +144,24 @@ impl<T> IdStore<T> {
         self.set_dense_index(self.ids[index], index);
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookups_agree_and_id_zero_misses() {
+        let mut store = IdStore::new();
+        let first = store.new_id('a');
+        let second = store.new_id('b');
+
+        assert_eq!(store.data(first), Some(&'a'));
+        assert_eq!(store.data(second), Some(&'b'));
+        assert_eq!(store.data_mut(second), Some(&mut 'b'));
+        assert_eq!(store.data(Id::default()), None);
+        assert_eq!(store.data_mut(Id::default()), None);
+        assert!(!store.id_is_valid(Id::default()));
     }
 }

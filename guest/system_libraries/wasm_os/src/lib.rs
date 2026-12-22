@@ -6,7 +6,7 @@ pub const FILE_TRUNCATE: u8 = 0b1000;
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
     #[link_name = "debug_print"]
-    fn extern_debug_print(str_ptr: *const u8, str_len: i32) -> i32;
+    fn extern_debug_print(str_ptr: *const u8, str_len: i32);
 
     #[link_name = "get_pid"]
     fn extern_get_pid() -> i32;
@@ -15,7 +15,16 @@ unsafe extern "C" {
     fn extern_get_parent_pid() -> i32;
 
     #[link_name = "spawn"]
-    fn extern_spawn(path_ptr: *const u8, path_len: i32) -> i32;
+    fn extern_spawn(
+        path_ptr: *const u8,
+        path_len: i32,
+        argc: i32,
+        arg_lens: *const i32,
+        argv: *const *const u8,
+        stdin: i32,
+        stdout: i32,
+        stderr: i32,
+    ) -> i32;
 
     #[link_name = "exit"]
     fn extern_exit(code: i32);
@@ -42,7 +51,11 @@ unsafe extern "C" {
     fn extern_get_event_sender() -> i32;
 
     #[link_name = "add_event_handler"]
-    fn extern_add_event_handler(name_ptr: *const u8, name_len: i32) -> i32;
+    fn extern_add_event_handler(
+        name_ptr: *const u8,
+        name_len: i32,
+        handler: extern "C" fn(i32),
+    ) -> i32;
 
     #[link_name = "remove_event_handler"]
     fn extern_remove_event_handler(name_ptr: *const u8, name_len: i32) -> i32;
@@ -53,8 +66,11 @@ unsafe extern "C" {
     #[link_name = "set_process_name"]
     fn extern_set_process_name(name_ptr: *const u8, name_len: i32) -> i32;
 
-    #[link_name = "get_process_label"]
-    fn extern_get_process_label(buf_ptr: *mut u8, buf_len: i32) -> i32;
+    #[link_name = "prepare_process_label"]
+    fn extern_prepare_process_label() -> i32;
+
+    #[link_name = "read_data"]
+    fn extern_read_data(buf_ptr: *mut u8, buf_len: i32);
 
     #[link_name = "get_pid_by_name"]
     fn extern_get_pid_by_name(name_ptr: *const u8, name_len: i32) -> i32;
@@ -84,7 +100,7 @@ unsafe extern "C" {
     fn extern_file_modified(path_ptr: *const u8, path_len: i32) -> i64;
 
     #[link_name = "open_file"]
-    fn extern_open_file(path_ptr: *const u8, path_len: i32) -> i32;
+    fn extern_open_file(path_ptr: *const u8, path_len: i32, mode: i32) -> i32;
 
     #[link_name = "read_file"]
     fn extern_read_file(fd: i32, buf_ptr: *mut u8, buf_len: i32) -> i32;
@@ -111,7 +127,7 @@ unsafe extern "C" {
     fn extern_create_directory(path_ptr: *const u8, path_len: i32) -> i32;
 }
 
-pub fn debug_print(bytes: &[u8]) -> i32 {
+pub fn debug_print(bytes: &[u8]) {
     unsafe { extern_debug_print(bytes.as_ptr(), bytes.len() as i32) }
 }
 
@@ -123,8 +139,11 @@ pub fn get_parent_pid() -> i32 {
     unsafe { extern_get_parent_pid() }
 }
 
+/// Runs the program at `path`, sharing this process' standard streams.
 pub fn spawn(path: &str) -> i32 {
-    unsafe { extern_spawn(path.as_ptr(), path.len() as i32) }
+    // shortcut: no arguments or redirection, add parameters when a program needs them
+    let (arg_lens, argv) = (core::ptr::null(), core::ptr::null());
+    unsafe { extern_spawn(path.as_ptr(), path.len() as i32, 0, arg_lens, argv, 1, 2, 3) }
 }
 
 pub fn exit(code: i32) -> ! {
@@ -162,8 +181,9 @@ pub fn get_event_sender() -> i32 {
     unsafe { extern_get_event_sender() }
 }
 
-pub fn add_event_handler(name: &str) -> i32 {
-    unsafe { extern_add_event_handler(name.as_ptr(), name.len() as i32) }
+/// Calls `handler` for each `name` event. Needs the `--export-table` linker flag.
+pub fn add_event_handler(name: &str, handler: extern "C" fn(i32)) -> i32 {
+    unsafe { extern_add_event_handler(name.as_ptr(), name.len() as i32, handler) }
 }
 
 pub fn remove_event_handler(name: &str) -> i32 {
@@ -178,8 +198,13 @@ pub fn set_process_name(name: &str) -> i32 {
     unsafe { extern_set_process_name(name.as_ptr(), name.len() as i32) }
 }
 
+/// Copies as much of this process' label as fits into `buffer`, returning the label's full length.
 pub fn get_process_label(buffer: &mut [u8]) -> i32 {
-    unsafe { extern_get_process_label(buffer.as_mut_ptr(), buffer.len() as i32) }
+    unsafe {
+        let len = extern_prepare_process_label();
+        extern_read_data(buffer.as_mut_ptr(), buffer.len() as i32);
+        len
+    }
 }
 
 pub fn get_pid_by_name(name: &str) -> i32 {
@@ -220,8 +245,9 @@ pub mod fs {
         unsafe { extern_file_modified(path.as_ptr(), path.len() as i32) }
     }
 
-    pub fn open(path: &str) -> i32 {
-        unsafe { extern_open_file(path.as_ptr(), path.len() as i32) }
+    /// `mode` is a combination of the `FILE_*` flags, or 0 to read. Returns 0 on failure.
+    pub fn open(path: &str, mode: u8) -> i32 {
+        unsafe { extern_open_file(path.as_ptr(), path.len() as i32, mode as i32) }
     }
 
     pub fn read(fd: i32, buf: &mut [u8]) -> i32 {

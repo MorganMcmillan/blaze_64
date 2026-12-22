@@ -41,10 +41,12 @@ impl Driver<SdlUserdata> for AudioState {
         _: &'static MutCell<Kernel<SdlUserdata>>,
         userdata: &mut SdlUserdata,
     ) -> Option<Box<dyn Any + Send>> {
+        // A process that can't get a device runs without sound instead of crashing the host
         let device = userdata
             .audio
             .open_playback(None, &AUDIO_SPEC, |spec| SampleQueue::new())
-            .unwrap();
+            .inspect_err(|e| eprintln!("No audio for this process: {e}"))
+            .ok()?;
         // Devices open paused
         device.resume();
         Some(Box::new(ProcessAudioState::new(device)))
