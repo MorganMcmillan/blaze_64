@@ -25,7 +25,7 @@ impl Guest for App {
     fn run() -> i32 {
         let mut frambuffer = [0; screen::SCREEN_AREA];
 
-        wasm_os::spawn("color.wasm");
+        wasm_os::spawn("color.wasm", &[], wasm_os::STDOUT, wasm_os::STDERR);
         wasm_os::add_event_handler("set-color", set_color);
 
         loop {

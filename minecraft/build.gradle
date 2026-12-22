@@ -1,0 +1,90 @@
+plugins {
+    id "net.fabricmc.fabric-loom" version "1.18.2"
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+loom {
+    splitEnvironmentSourceSets()
+
+    mods {
+        "blaze_64" {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+
+    runs.configureEach {
+        vmArg "--enable-native-access=ALL-UNNAMED"
+    }
+}
+
+// Run with ./gradlew runClientGameTest
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = "blaze_64_test"
+        enableGameTests = false
+        enableClientGameTests = true
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+
+    testImplementation "org.junit.jupiter:junit-jupiter:5.12.2"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+// Cargo tracks its own inputs, so these always run and finish quickly when nothing changed
+def cargoNative = tasks.register("cargoNative", Exec) {
+    workingDir ".."
+    commandLine "cargo", "build", "--release", "--locked", "-p", "blaze_64_mc"
+}
+
+def cargoPrograms = tasks.register("cargoPrograms", Exec) {
+    workingDir "../guest"
+    commandLine "cargo", "build", "--release", "--locked", "-p", "shell", "-p", "minecraft"
+}
+
+processResources {
+    inputs.property "version", project.version
+    inputs.property "minecraft_version", project.minecraft_version
+    inputs.property "loader_version", project.loader_version
+
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version,
+                "minecraft_version": project.minecraft_version,
+                "loader_version": project.loader_version
+    }
+
+    dependsOn cargoNative, cargoPrograms
+    from("../target/release/libblaze_64_mc.so") {
+        into "natives/linux-x86_64"
+    }
+    // Installed into the bios folder of every computer
+    from("../guest/target/wasm32-unknown-unknown/release") {
+        include "shell.wasm", "minecraft.wasm"
+        rename "shell.wasm", "boot.wasm"
+        rename "minecraft.wasm", "demo.wasm"
+        into "bios"
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.release = 25
+}
+
+test {
+    useJUnitPlatform()
+    jvmArgs "--enable-native-access=ALL-UNNAMED"
+}

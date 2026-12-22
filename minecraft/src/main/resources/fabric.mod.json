@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "blaze_64",
+  "version": "${version}",
+  "name": "Blaze-64",
+  "description": "Programmable WebAssembly computers. Server-side support is Linux x86_64 only.",
+  "authors": ["Morgan"],
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.morgan.blaze64.Blaze64"],
+    "client": ["dev.morgan.blaze64.client.Blaze64Client"]
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version}",
+    "java": ">=25"
+  }
+}

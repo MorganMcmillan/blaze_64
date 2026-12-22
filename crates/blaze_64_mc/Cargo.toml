@@ -1,0 +1,12 @@
+[package]
+name = "blaze_64_mc"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+blaze_64 = { path = "../blaze_64" }
+tokio = { version = "1.53.1", features = ["rt", "sync", "time"] }
+wasmtime = "47.0.2"

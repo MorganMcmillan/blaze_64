@@ -78,7 +78,9 @@ async fn main() -> wasmtime::Result<()> {
     let kernel_cell = MutCell::new(create_kernel().await?);
     let kernel = kernel_cell.as_static_ref();
 
-    Kernel::run_boot(kernel).await;
+    Kernel::run_boot(kernel)
+        .await
+        .expect("Could not create boot process for any 'boot.wasm'");
 
     let join_handle = spawn_local(async move {
         let mut event_pump = sdl_context.event_pump().unwrap();
@@ -124,6 +126,14 @@ async fn main() -> wasmtime::Result<()> {
                             kernel.borrow_static().send_event_to_root(
                                 "key_up",
                                 &ByteBuilder::new().u8(key as u8).u8(repeat as u8).build(),
+                            );
+                        }
+                    }
+                    Event::TextInput { text, .. } => {
+                        for character in text.chars() {
+                            kernel.borrow_static().send_event_to_root(
+                                "char",
+                                &ByteBuilder::new().i32(character as i32).build(),
                             );
                         }
                     }

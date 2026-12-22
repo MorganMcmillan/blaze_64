@@ -87,6 +87,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "blaze_64_mc"
+version = "0.1.0"
+dependencies = [
+ "blaze_64",
+ "tokio",
+ "wasmtime",
+]
+
+[[package]]
 name = "blaze_64_pc"
 version = "0.1.0"
 dependencies = [

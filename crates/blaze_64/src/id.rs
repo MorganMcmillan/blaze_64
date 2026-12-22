@@ -93,6 +93,11 @@ impl<T> IdStore<T> {
             .and_then(|i| i.1.as_mut())
     }
 
+    /// Iterates over the data of every live id.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.dense_array.iter_mut().filter_map(|i| i.1.as_mut())
+    }
+
     /// Position of `id` in the dense array. `None` for the invalid id 0.
     fn slot(id: Id) -> Option<usize> {
         (id.index() as usize).checked_sub(1)
@@ -113,7 +118,7 @@ impl<T> IdStore<T> {
             return false;
         };
 
-        if self.live_count < index {
+        if self.live_count <= index {
             return false;
         }
 
@@ -163,5 +168,21 @@ mod tests {
         assert_eq!(store.data(Id::default()), None);
         assert_eq!(store.data_mut(Id::default()), None);
         assert!(!store.id_is_valid(Id::default()));
+    }
+
+    #[test]
+    fn deleted_ids_are_invalid() {
+        let mut store = IdStore::new();
+        let first = store.new_id('a');
+        let second = store.new_id('b');
+
+        assert!(store.delete_id(first));
+        assert!(!store.id_is_valid(first));
+        assert!(!store.delete_id(first));
+        assert!(store.id_is_valid(second));
+        assert_eq!(store.iter_mut().collect::<Vec<_>>(), [&mut 'b']);
+
+        assert!(store.delete_id(second));
+        assert!(!store.id_is_valid(second));
     }
 }

@@ -6,5 +6,7 @@ members = [
     "examples/all_colors",
     "examples/boot",
     "examples/color",
+    "examples/minecraft",
     "examples/shapes",
+    "examples/shell",
 ]

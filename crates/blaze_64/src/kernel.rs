@@ -52,8 +52,8 @@ pub enum CreateProcessError {
 pub struct Kernel<T: 'static> {
     engine: Engine,
     pub drivers: Vec<Box<dyn Driver<T>>>,
-    // A sparse map of Pids to processes
-    pub processes: IdStore<WasmProcess<T>>,
+    // A sparse map of Pids to processes. Boxed so that running processes never move in memory
+    pub processes: IdStore<Box<WasmProcess<T>>>,
     // Processes still waiting for their driver states, which need `userdata` from `update`
     pending_driver_states: Vec<Pid>,
     // A map of process names to Pids
@@ -120,15 +120,31 @@ impl<T: 'static> Kernel<T> {
         }
     }
 
-    /// Checks if the `boot.wasm` process exited
+    /// Checks if the `boot.wasm` process exited or crashed
     pub fn root_exited(&self) -> bool {
-        !self.processes.id_is_valid(ROOT_PID)
+        self.get_process(ROOT_PID).is_none_or(|root| {
+            let join_handle = &root.store.data().join_handle;
+            join_handle.as_ref().is_some_and(|handle| handle.is_finished())
+        })
+    }
+
+    /// Ends every process, after which the kernel can be dropped.
+    /// Must be called from the same single-threaded runtime that runs the processes.
+    pub async fn stop(kernel: &'static MutCell<Kernel<T>>) {
+        for process in kernel.borrow_static().processes.iter_mut() {
+            if let Some(handle) = &mut process.store.data_mut().join_handle {
+                handle.abort();
+                let _ = handle.await;
+            }
+        }
     }
 
     /// Runs the file `boot.wasm` in either `/bios`, `/rom`, or the root directory.
     /// This is to allow users and distrubutors to have full control over their computers.
-    pub async fn run_boot(kernel: &'static MutCell<Kernel<T>>) {
-        let root_pid = Kernel::create_boot_process(kernel).await;
+    pub async fn run_boot(
+        kernel: &'static MutCell<Kernel<T>>,
+    ) -> Result<(), CreateProcessError> {
+        let root_pid = Kernel::create_boot_process(kernel).await?;
         let root = kernel.borrow_static().get_process_mut(root_pid).unwrap();
         let join_handle = task::spawn(root.run());
 
@@ -139,9 +155,13 @@ impl<T: 'static> Kernel<T> {
             .store
             .data_mut()
             .set_join_handle(join_handle);
+
+        Ok(())
     }
 
-    async fn create_boot_process(kernel: &'static MutCell<Kernel<T>>) -> Pid {
+    async fn create_boot_process(
+        kernel: &'static MutCell<Kernel<T>>,
+    ) -> Result<Pid, CreateProcessError> {
         async fn create_boot_process<T>(
             kernel: &'static MutCell<Kernel<T>>,
             path: &str,
@@ -158,7 +178,7 @@ impl<T: 'static> Kernel<T> {
             .await
         }
 
-        let root_process = match create_boot_process(kernel, USER_BOOT_PROCESS).await {
+        match create_boot_process(kernel, USER_BOOT_PROCESS).await {
             Err(CreateProcessError::FileNotFound) => {
                 match create_boot_process(kernel, ROM_BOOT_PROCESS).await {
                     Err(CreateProcessError::FileNotFound) => {
@@ -168,14 +188,6 @@ impl<T: 'static> Kernel<T> {
                 }
             }
             result => result,
-        };
-
-        match root_process {
-            Ok(r) => r,
-            Err(e) => panic!(
-                "Could not create boot process for any 'boot.wasm': {:?}.",
-                e
-            ),
         }
     }
 
@@ -270,7 +282,7 @@ impl<T: 'static> Kernel<T> {
             }
         };
 
-        let pid = kernel.borrow_static().processes.new_id(wasm_process);
+        let pid = kernel.borrow_static().processes.new_id(Box::new(wasm_process));
 
         kernel
             .borrow_static()
@@ -300,11 +312,11 @@ impl<T: 'static> Kernel<T> {
     }
 
     pub fn get_process(&self, pid: Pid) -> Option<&WasmProcess<T>> {
-        self.processes.data(pid)
+        self.processes.data(pid).map(Box::as_ref)
     }
 
     pub fn get_process_mut(&mut self, pid: Pid) -> Option<&mut WasmProcess<T>> {
-        self.processes.data_mut(pid)
+        self.processes.data_mut(pid).map(Box::as_mut)
     }
 
     pub fn update(kernel: &'static MutCell<Self>, userdata: &mut T) {

@@ -19,3 +19,23 @@ linker.func_wrap(name, "log_message", move |ctx: ProcessContext<T>, msg_ptr: i32
     ctx.data().kernel.get_driver::<Logger>(id).log(message);
 })?;
 ```
+
+## Shell
+
+`guest/examples/shell` is the program that Minecraft computers start with. Run it on a PC with `guest/examples/run.sh shell`.
+
+- `program arguments...` runs `program.wasm` from the current folder, `bin`, `rom/bin` or `bios/bin`. Its output is shown once it ends. While it runs, it receives all input.
+- `NAME=value` sets an environment variable, and `$NAME` is replaced with its value. Programs inherit these variables.
+- `echo words...` prints its arguments.
+
+## Minecraft
+
+`minecraft/` is a Fabric mod for Minecraft 26.3 that adds a computer block. Computers run on the server, which must be Linux x86_64.
+
+- Build: `cd minecraft && ./gradlew build` (needs Java 25, and Rust with the `wasm32-unknown-unknown` target). The mod is written to `build/libs/`.
+- Try it: `./gradlew runClient`
+- Test it in a real client: `./gradlew runClientGameTest`
+
+Each computer keeps its files in `<world>/blaze_64/<number>/`, and its number is shown above its screen. Put your program there as `boot.wasm`, then press Ctrl+R on the computer to restart it. Without one it runs the shell.
+
+Programs written for `blaze_64_pc` also work here. The additional `redstone` driver library reads and sets redstone signals.

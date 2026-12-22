@@ -1,15 +1,6 @@
 #![allow(static_mut_refs)]
 
-use std::{
-    collections::HashSet,
-    mem::transmute,
-    path::PathBuf,
-    task::{
-        Context,
-        Poll::{Pending, Ready},
-        Waker,
-    },
-};
+use std::{collections::HashSet, mem::transmute, path::PathBuf};
 
 use crate::{
     cell::mut_cell::MutCell,
@@ -21,7 +12,6 @@ use crate::{
     system_functions::load_system_functions,
 };
 
-use tokio::task::yield_now;
 use wasmtime::{Engine, Instance, Memory, Module, ModuleExport, Store, TypedFunc};
 
 pub type ProcessStore<T> = Store<Process<T>>;
@@ -174,65 +164,59 @@ impl<T> WasmProcess<T> {
         let pid = self.store.data().pid;
         let mut self_cell = PtrCell::new(self as *mut Self);
 
-        let run = self
-            .instance
-            .get_typed_func::<(), i32>(&mut self.store, "run")
-            .expect("Expected the program to have an exported run function.");
-        let mut main_loop = Box::pin(run.call_async(&mut self.store, ()));
+        let exit_code = self_cell.get().store.data().exit_code.clone();
+        let mut main_loop = Box::pin(async {
+            let run = self
+                .instance
+                .get_typed_func::<(), i32>(&mut self.store, "run")?;
+            run.call_async(&mut self.store, ()).await
+        });
 
-        loop {
+        let event_notify = self_cell.get().store.data().event_notify.clone();
+
+        let result = loop {
             self_cell.get_mut().store.set_epoch_deadline(1);
             self_cell.get_mut().process_queue().await;
+            // An event handler called `exit`
+            if let Some(code) = *exit_code.borrow_static() {
+                break Ok(code as i32);
+            }
             self_cell.get_mut().store.set_epoch_deadline(1);
 
-            let poll_result =
-                Future::poll(main_loop.as_mut(), &mut Context::from_waker(Waker::noop()));
-            match poll_result {
-                Ready(result) => {
-                    let code = match result {
-                        Ok(code) => {
-                            *self_cell
-                                .get_mut()
-                                .store
-                                .data_mut()
-                                .exit_code
-                                .borrow_static() = Some(code as u16);
-                            code
-                        }
-                        Err(e) => {
-                            eprintln!("{e}");
-                            *self_cell
-                                .get_mut()
-                                .store
-                                .data_mut()
-                                .exit_code
-                                .borrow_static()
-                                .get_or_insert(100) as i32
-                        }
-                    };
-
-                    // Notify parent that child has exited.
-                    let kernel = self_cell.get().store.data().kernel;
-                    let parent = self_cell.get().store.data().parent_pid;
-                    if parent != Pid::default() {
-                        let pid = self_cell.get().store.data().pid;
-                        kernel.borrow_static().send_event(
-                            "child_exited",
-                            &code.to_le_bytes(),
-                            pid,
-                            parent,
-                        );
-                    }
-
-                    kernel.borrow_static().delete_process(pid);
-
-                    return code;
-                }
-                Pending => {
-                    yield_now().await;
-                }
+            tokio::select! {
+                // The program is polled first so that a flood of events can't starve it
+                biased;
+                result = &mut main_loop => break result,
+                _ = event_notify.notified() => {}
             }
+        };
+
+        // It may still be suspended, and borrows the store that `delete_process` frees
+        drop(main_loop);
+
+        let code = match (result, *exit_code.borrow_static()) {
+            (Ok(code), _) => code,
+            // Not an error, but how `exit` stops the program
+            (Err(_), Some(code)) => code as i32,
+            (Err(e), None) => {
+                eprintln!("{e}");
+                100
+            }
+        };
+        *exit_code.borrow_static() = Some(code as u16);
+
+        // Notify parent that child has exited.
+        let kernel = self_cell.get().store.data().kernel;
+        let parent = self_cell.get().store.data().parent_pid;
+        if parent != Pid::default() {
+            kernel
+                .borrow_static()
+                .send_event("child_exited", &code.to_le_bytes(), pid, parent);
         }
+
+        kernel.borrow_static().delete_process(pid);
+
+        code
     }
 
     /// Process all events in the event queue.
@@ -269,7 +253,11 @@ impl<T> WasmProcess<T> {
 
             let result = handler.call_async(&mut store, length as i32).await;
 
-            if let Err(e) = result {
+            // `exit` also stops handlers with an error
+            let exited = store.data().exit_code.borrow_static().is_some();
+            if let Err(e) = result
+                && !exited
+            {
                 let event_name = store.data().kernel.get_event_name(sym);
                 eprintln!("Error in event handler {}: {}", event_name, e);
             }

@@ -75,7 +75,7 @@ unsafe extern "C" {
     #[link_name = "draw_sprite"]
     fn extern_draw_sprite(x: i32, y: i32, sprite: *const u8, spr_width: u32, spr_height: u32);
     #[link_name = "draw_text"]
-    fn extern_draw_text(text_ptr: *const u8, text_len: u32, color: Color);
+    fn extern_draw_text(text_ptr: *const u8, text_len: u32, x: i32, y: i32, fg: u32, bg: u32);
 }
 
 pub fn set_draw_region(buffer: *mut u8, width: u32, height: u32) {
@@ -231,8 +231,9 @@ pub fn draw_sprite(x: i32, y: i32, sprite: *const u8, spr_width: u32, spr_height
     }
 }
 
-pub fn draw_text(text: &[u8], color: Color) {
+/// Draws 8x8 characters in the color `fg`, on top of `bg`.
+pub fn draw_text(text: &[u8], x: i32, y: i32, fg: u8, bg: u8) {
     unsafe {
-        extern_draw_text(text.as_ptr(), text.len() as u32, color);
+        extern_draw_text(text.as_ptr(), text.len() as u32, x, y, fg as u32, bg as u32);
     }
 }

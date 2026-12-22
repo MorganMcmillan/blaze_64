@@ -123,15 +123,13 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         },
     )?;
 
-    linker.func_wrap_async(
+    linker.func_wrap(
         "env",
         "exit",
-        |mut ctx: ProcessContext<T>, (code,): (i32,)| {
-            Box::new(async move {
-                // Await join handle to end program execution.
-                ctx.data_mut().kill().await;
-                *ctx.data_mut().exit_code.borrow_static() = Some(code as u16);
-            })
+        |ctx: ProcessContext<T>, code: i32| -> wasmtime::Result<()> {
+            *ctx.data().exit_code.borrow_static() = Some(code as u16);
+            // Trap to end program execution. `WasmProcess::run` uses the exit code set above.
+            Err(wasmtime::Error::msg("exit"))
         },
     )?;
 

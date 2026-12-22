@@ -12,6 +12,7 @@ use std::{
 
 use string_interner::symbol::SymbolU32;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use wasmtime::ModuleExport;
 
@@ -82,6 +83,8 @@ pub struct Process<T: 'static> {
     pub child_iter_index: Option<u32>,
     /// Events that are yet to be handled.
     pub event_queue: Vec<Event>,
+    /// Wakes the process when an event is queued.
+    pub event_notify: Arc<Notify>,
     /// Wasm functions to handle the events.
     pub event_handlers: HashMap<SymbolU32, wasmtime::TypedFunc<i32, ()>>,
     /// The default wasm function for any event
@@ -125,6 +128,7 @@ impl<T> Process<T> {
             children: Vec::new(),
             child_iter_index: None,
             event_queue: Vec::new(),
+            event_notify: Arc::new(Notify::new()),
             event_handlers: HashMap::new(),
             default_event_handler: None,
             data: PreparedData::None,
@@ -189,10 +193,6 @@ impl<T> Process<T> {
 
     pub fn delete_var(&mut self, key: &[u8]) -> bool {
         self.environment.remove(key).is_some()
-    }
-
-    pub async fn kill(&mut self) {
-        let _ = self.join_handle.as_mut().unwrap().await;
     }
 
     // Files
@@ -382,6 +382,7 @@ impl<T> Process<T> {
 
     pub fn push_event(&mut self, event: Event) {
         self.event_queue.push(event);
+        self.event_notify.notify_one();
     }
 
     pub fn add_event_handler(&mut self, name: SymbolU32, handler: wasmtime::TypedFunc<i32, ()>) {

@@ -1,3 +1,8 @@
+/// The standard files that every process starts with.
+pub const STDIN: i32 = 1;
+pub const STDOUT: i32 = 2;
+pub const STDERR: i32 = 3;
+
 pub const FILE_WRITE: u8 = 0b1;
 pub const FILE_APPEND: u8 = 0b10;
 pub const FILE_CREATE: u8 = 0b100;
@@ -56,6 +61,21 @@ unsafe extern "C" {
         name_len: i32,
         handler: extern "C" fn(i32),
     ) -> i32;
+
+    #[link_name = "set_default_handler"]
+    fn extern_set_default_handler(handler: extern "C" fn(i32)) -> i32;
+
+    #[link_name = "get_argc"]
+    fn extern_get_argc() -> i32;
+
+    #[link_name = "prepare_arg"]
+    fn extern_prepare_arg(index: i32) -> i32;
+
+    #[link_name = "prepare_var"]
+    fn extern_prepare_var(key_ptr: *const u8, key_len: i32) -> i32;
+
+    #[link_name = "set_var"]
+    fn extern_set_var(key_ptr: *const u8, key_len: i32, value_ptr: *const u8, value_len: i32);
 
     #[link_name = "remove_event_handler"]
     fn extern_remove_event_handler(name_ptr: *const u8, name_len: i32) -> i32;
@@ -139,11 +159,54 @@ pub fn get_parent_pid() -> i32 {
     unsafe { extern_get_parent_pid() }
 }
 
-/// Runs the program at `path`, sharing this process' standard streams.
-pub fn spawn(path: &str) -> i32 {
-    // shortcut: no arguments or redirection, add parameters when a program needs them
-    let (arg_lens, argv) = (core::ptr::null(), core::ptr::null());
-    unsafe { extern_spawn(path.as_ptr(), path.len() as i32, 0, arg_lens, argv, 1, 2, 3) }
+/// Runs the program at `path` with this process' environment, writing its output to the given files.
+/// Returns its pid, or 0 on failure.
+pub fn spawn(path: &str, args: &[Vec<u8>], stdout: i32, stderr: i32) -> i32 {
+    let arg_lens: Vec<i32> = args.iter().map(|arg| arg.len() as i32).collect();
+    let argv: Vec<*const u8> = args.iter().map(|arg| arg.as_ptr()).collect();
+    unsafe {
+        extern_spawn(
+            path.as_ptr(),
+            path.len() as i32,
+            args.len() as i32,
+            arg_lens.as_ptr(),
+            argv.as_ptr(),
+            STDIN,
+            stdout,
+            stderr,
+        )
+    }
+}
+
+fn read_prepared_data(len: i32) -> Vec<u8> {
+    let mut data = vec![0; len as usize];
+    unsafe { extern_read_data(data.as_mut_ptr(), len) };
+    data
+}
+
+/// The arguments given to this process, not including its own name.
+pub fn args() -> Vec<Vec<u8>> {
+    let count = unsafe { extern_get_argc() };
+    (0..count)
+        .map(|i| read_prepared_data(unsafe { extern_prepare_arg(i) }))
+        .collect()
+}
+
+/// Reads an environment variable. Unset variables are empty.
+pub fn get_var(name: &[u8]) -> Vec<u8> {
+    read_prepared_data(unsafe { extern_prepare_var(name.as_ptr(), name.len() as i32) })
+}
+
+/// Sets an environment variable for this process and those it spawns later.
+pub fn set_var(name: &[u8], value: &[u8]) {
+    unsafe {
+        extern_set_var(
+            name.as_ptr(),
+            name.len() as i32,
+            value.as_ptr(),
+            value.len() as i32,
+        )
+    }
 }
 
 pub fn exit(code: i32) -> ! {
@@ -184,6 +247,11 @@ pub fn get_event_sender() -> i32 {
 /// Calls `handler` for each `name` event. Needs the `--export-table` linker flag.
 pub fn add_event_handler(name: &str, handler: extern "C" fn(i32)) -> i32 {
     unsafe { extern_add_event_handler(name.as_ptr(), name.len() as i32, handler) }
+}
+
+/// Calls `handler` for each event that has no handler of its own.
+pub fn set_default_handler(handler: extern "C" fn(i32)) -> i32 {
+    unsafe { extern_set_default_handler(handler) }
 }
 
 pub fn remove_event_handler(name: &str) -> i32 {

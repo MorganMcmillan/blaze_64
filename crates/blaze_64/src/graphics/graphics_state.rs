@@ -822,7 +822,8 @@ impl GraphicsState {
 
         let character = character as usize;
         for i in 0..8 {
-            let line = byte_to_8_bytes(font[character * 8 + i], fg, bg);
+            // The leftmost pixel of a font's row is its highest bit
+            let line = byte_to_8_bytes(font[character * 8 + i].reverse_bits(), fg, bg);
             self.draw_line_bytes_untranslated(draw_address, None, x, y + i as i32, &line);
         }
     }
@@ -837,4 +838,23 @@ fn byte_to_8_bytes(byte: u8, one_value: u8, zero_value: u8) -> [u8; 8] {
     }
 
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_not_mirrored() {
+        let mut state = GraphicsState::new();
+        state.draw_region = DrawRegion::new(8, 8);
+        let mut pixels = [0u8; 64];
+        state.draw_text(pixels.as_mut_ptr(), std::ptr::null(), b"L", 0, 0, 1, 0);
+
+        let half = |start: usize| -> u32 {
+            let rows = pixels.chunks(8);
+            rows.flat_map(|row| &row[start..start + 4]).map(|&p| p as u32).sum()
+        };
+        assert!(half(0) > half(4), "the stem of the L should be on its left");
+    }
 }

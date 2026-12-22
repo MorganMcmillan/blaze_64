@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "blaze_64:block/computer" },
+    "facing=east": { "model": "blaze_64:block/computer", "y": 90 },
+    "facing=south": { "model": "blaze_64:block/computer", "y": 180 },
+    "facing=west": { "model": "blaze_64:block/computer", "y": 270 }
+  }
+}

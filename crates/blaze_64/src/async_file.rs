@@ -112,6 +112,7 @@ impl AsyncFile {
             Self::Null => Ok(src.len()),
             Self::Stdout(stdout) => stdout.write(src).await.map_err(get_error),
             Self::Stderr(stderr) => stderr.write(src).await.map_err(get_error),
+            Self::File(file) => file.write(src).await.map_err(get_error),
             Self::ByteQueue(buffer) => {
                 todo!()
             }
