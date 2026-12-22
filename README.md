@@ -27,6 +27,7 @@ linker.func_wrap(name, "log_message", move |ctx: ProcessContext<T>, msg_ptr: i32
 - `program arguments...` runs `program.wasm` from the current folder, `bin`, `rom/bin` or `bios/bin`. Its output is shown once it ends. While it runs, it receives all input.
 - `NAME=value` sets an environment variable, and `$NAME` is replaced with its value. Programs inherit these variables.
 - `echo words...` prints its arguments.
+- `play file.wav` plays an 8-bit, 44100 Hz WAV file, and Q stops it. Stereo is mixed down to mono. Convert other files with `ffmpeg -i song.mp3 -ar 44100 -c:a pcm_u8 song.wav`.
 
 ## Minecraft
 

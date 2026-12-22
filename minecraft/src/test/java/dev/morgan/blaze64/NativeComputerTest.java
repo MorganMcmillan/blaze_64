@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.locks.LockSupport;
@@ -26,8 +29,12 @@ class NativeComputerTest {
     }
 
     private static void install(String program, Path root) throws IOException {
+        copy(program, root.resolve("boot.wasm"));
+    }
+
+    private static void copy(String program, Path file) throws IOException {
         try (InputStream stream = NativeComputer.resource(program)) {
-            Files.copy(stream, root.resolve("boot.wasm"));
+            Files.copy(stream, file);
         }
     }
 
@@ -89,6 +96,74 @@ class NativeComputerTest {
                 }
             });
             assertTrue(computer.isRunning());
+        }
+    }
+
+    /** Has an odd-sized chunk before the audio, and another chunk after it. */
+    private static byte[] wav(int bits, byte[] audio) {
+        ByteBuffer wav = ByteBuffer.allocate(66 + audio.length).order(ByteOrder.LITTLE_ENDIAN);
+        wav.put("RIFF".getBytes()).putInt(58 + audio.length).put("WAVE".getBytes());
+        wav.put("fmt ".getBytes()).putInt(16).putShort((short) 1).putShort((short) 2);
+        wav.putInt(44100).putInt(44100 * 2 * bits / 8).putShort((short) (2 * bits / 8)).putShort((short) bits);
+        wav.put("LIST".getBytes()).putInt(3).put(new byte[4]);
+        wav.put("data".getBytes()).putInt(audio.length).put(audio);
+        return wav.put("LIST".getBytes()).putInt(2).array();
+    }
+
+    @Test
+    void playsWavFiles(@TempDir Path root) throws Exception {
+        install("/bios/boot.wasm", root);
+        copy("/bios/play.wasm", root.resolve("play.wasm"));
+        int frames = 30_000;
+        byte[] audio = new byte[frames * 2];
+        for (int i = 0; i < frames; i++) {
+            audio[i * 2] = (byte) (i % 251);
+            audio[i * 2 + 1] = (byte) (i % 199);
+        }
+        Files.write(root.resolve("my song.wav"), wav(8, audio));
+        Files.write(root.resolve("deep.wav"), wav(16, audio));
+
+        try (NativeComputer computer = NativeComputer.start(root)) {
+            waitUntil("prompt", () -> computer.readScreen() instanceof byte[] screen && !isBlank(screen));
+            enter(computer, "play my song.wav");
+
+            // One sample to check the device, and a ramp on both sides
+            int start = 1 + 4096;
+            int total = start + frames + 4096;
+            ByteArrayOutputStream played = new ByteArrayOutputStream();
+            waitUntil("song", () -> {
+                played.writeBytes(computer.readAudio());
+                return played.size() >= total;
+            });
+            byte[] samples = played.toByteArray();
+            assertEquals(total, samples.length);
+            for (int i = 0; i < frames; i++) {
+                assertEquals((byte) (128 + (i % 251 + i % 199) / 2 / 2), samples[start + i], "sample " + i);
+            }
+
+            // Repeated because input goes to the player until it has exited
+            played.reset();
+            waitUntil("second song", () -> {
+                enter(computer, "play my song.wav");
+                LockSupport.parkNanos(200_000_000);
+                played.writeBytes(computer.readAudio());
+                return played.size() > 0;
+            });
+            computer.sendEvent("key_down", new byte[] {'q', 0});
+            waitUntil("refusal", () -> {
+                byte[] more;
+                while ((more = computer.readAudio()).length > 0) {
+                    played.writeBytes(more);
+                }
+                enter(computer, "play deep.wav");
+                LockSupport.parkNanos(200_000_000);
+                try {
+                    return Files.readString(root.resolve(".shell_output")).startsWith("only 8-bit");
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+            assertTrue(played.size() < total, "Q did not stop the song");
         }
     }
 

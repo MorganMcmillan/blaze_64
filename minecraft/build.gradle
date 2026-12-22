@@ -52,7 +52,7 @@ def cargoNative = tasks.register("cargoNative", Exec) {
 
 def cargoPrograms = tasks.register("cargoPrograms", Exec) {
     workingDir "../guest"
-    commandLine "cargo", "build", "--release", "--locked", "-p", "shell", "-p", "minecraft"
+    commandLine "cargo", "build", "--release", "--locked", "-p", "shell", "-p", "minecraft", "-p", "play"
 }
 
 processResources {
@@ -72,7 +72,7 @@ processResources {
     }
     // Installed into the bios folder of every computer
     from("../guest/target/wasm32-unknown-unknown/release") {
-        include "shell.wasm", "minecraft.wasm"
+        include "shell.wasm", "minecraft.wasm", "play.wasm"
         rename "shell.wasm", "boot.wasm"
         rename "minecraft.wasm", "demo.wasm"
         into "bios"

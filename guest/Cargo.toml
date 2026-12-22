@@ -7,6 +7,7 @@ members = [
     "examples/boot",
     "examples/color",
     "examples/minecraft",
+    "examples/play",
     "examples/shapes",
     "examples/shell",
 ]

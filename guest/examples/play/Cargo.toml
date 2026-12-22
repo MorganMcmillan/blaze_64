@@ -1,0 +1,13 @@
+[package]
+name = "play"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm_os = { path = "../../system_libraries/wasm_os" }
+graphics = { path = "../../system_libraries/graphics" }
+screen = { path = "../../driver_libraries/screen" }
+audio = { path = "../../driver_libraries/audio" }

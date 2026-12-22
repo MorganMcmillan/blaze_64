@@ -97,6 +97,7 @@ public final class ComputerBlockEntity extends BlockEntity implements MenuProvid
         // The kernel prefers boot.wasm and rom/boot.wasm, so players can replace the shell
         install("/bios/boot.wasm", root.resolve("bios/boot.wasm"));
         install("/bios/demo.wasm", root.resolve("bios/bin/demo.wasm"));
+        install("/bios/play.wasm", root.resolve("bios/bin/play.wasm"));
         return root;
     }
 
