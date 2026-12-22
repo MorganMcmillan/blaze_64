@@ -45,6 +45,8 @@ impl Driver<SdlUserdata> for AudioState {
             .audio
             .open_playback(None, &AUDIO_SPEC, |spec| SampleQueue::new())
             .unwrap();
+        // Devices open paused
+        device.resume();
         Some(Box::new(ProcessAudioState::new(device)))
     }
 

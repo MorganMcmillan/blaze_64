@@ -104,7 +104,7 @@ async fn main() -> wasmtime::Result<()> {
                         repeat,
                     } => {
                         let key = keycode.into_i32();
-                        if key < 0 && key > 256 {
+                        if (0..256).contains(&key) {
                             kernel.borrow_static().send_event_to_root(
                                 "key_down",
                                 &ByteBuilder::new().u8(key as u8).u8(repeat as u8).build(),
@@ -120,12 +120,16 @@ async fn main() -> wasmtime::Result<()> {
                         repeat,
                     } => {
                         let key = keycode.into_i32();
-                        if key < 0 && key > 256 {
+                        if (0..256).contains(&key) {
                             kernel.borrow_static().send_event_to_root(
                                 "key_up",
                                 &ByteBuilder::new().u8(key as u8).u8(repeat as u8).build(),
                             );
                         }
+                    }
+                    Event::MouseMotion { x, y, .. } => {
+                        userdata.mouse_x = x;
+                        userdata.mouse_y = y;
                     }
                     Event::MouseButtonDown {
                         timestamp,
