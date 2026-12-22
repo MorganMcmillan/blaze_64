@@ -18,7 +18,6 @@ use blaze_64::cell::mut_cell::MutCell;
 use blaze_64::kernel::Kernel;
 
 pub struct SdlUserdata {
-    pub window: Window,
     pub canvas: Canvas<Window>,
     pub audio: AudioSubsystem,
     pub mouse_x: i32,
@@ -70,7 +69,6 @@ async fn main() -> wasmtime::Result<()> {
     canvas.present();
 
     let mut userdata = SdlUserdata {
-        window,
         canvas,
         audio: sdl_context.audio().unwrap(),
         mouse_x: 0,
@@ -107,7 +105,7 @@ async fn main() -> wasmtime::Result<()> {
                     } => {
                         let key = keycode.into_i32();
                         if key < 0 && key > 256 {
-                            kernel.send_event_to_root(
+                            kernel.borrow_static().send_event_to_root(
                                 "key_down",
                                 &ByteBuilder::new().u8(key as u8).u8(repeat as u8).build(),
                             );
@@ -123,7 +121,7 @@ async fn main() -> wasmtime::Result<()> {
                     } => {
                         let key = keycode.into_i32();
                         if key < 0 && key > 256 {
-                            kernel.send_event_to_root(
+                            kernel.borrow_static().send_event_to_root(
                                 "key_up",
                                 &ByteBuilder::new().u8(key as u8).u8(repeat as u8).build(),
                             );
@@ -141,10 +139,10 @@ async fn main() -> wasmtime::Result<()> {
                         let btn = mouse_btn as u8;
                         if btn != 0 {
                             let btn = btn - 1;
-                            let (width, height) = userdata.window.size();
+                            let (width, height) = userdata.canvas.window().size();
                             let (mx, my) =
                                 normalize_mouse_coordinates(x, y, width as i32, height as i32);
-                            kernel.send_event_to_root(
+                            kernel.borrow_static().send_event_to_root(
                                 "mouse_click",
                                 &ByteBuilder::new()
                                     .u16(mx)
@@ -166,10 +164,10 @@ async fn main() -> wasmtime::Result<()> {
                         let btn = mouse_btn as u8;
                         if btn != 0 {
                             let btn = btn - 1;
-                            let (width, height) = userdata.window.size();
+                            let (width, height) = userdata.canvas.window().size();
                             let (mx, my) =
                                 normalize_mouse_coordinates(x, y, width as i32, height as i32);
-                            kernel.send_event_to_root(
+                            kernel.borrow_static().send_event_to_root(
                                 "mouse_up",
                                 &ByteBuilder::new()
                                     .u16(mx)
@@ -191,7 +189,7 @@ async fn main() -> wasmtime::Result<()> {
                         mouse_x,
                         mouse_y,
                     } => {
-                        kernel.send_event_to_root(
+                        kernel.borrow_static().send_event_to_root(
                             "mouse_scroll",
                             &ByteBuilder::new().i32(y).i32(x).build(),
                         );

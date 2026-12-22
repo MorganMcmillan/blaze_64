@@ -79,7 +79,7 @@ impl Driver<SdlUserdata> for InputState {
     }
 
     fn update(&mut self, kernel: &MutCell<Kernel<SdlUserdata>>, userdata: &mut SdlUserdata) {
-        let (width, hegiht) = userdata.window.size();
+        let (width, hegiht) = userdata.canvas.window().size();
         let (mx, my) = normalize_mouse_coordinates(
             userdata.mouse_x,
             userdata.mouse_y,

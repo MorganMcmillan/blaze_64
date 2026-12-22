@@ -1,7 +1,6 @@
 mod sample_queue;
 
 use crate::SdlUserdata;
-use crate::audio::sample_queue::WeakWrapper;
 use blaze_64::{
     cell::mut_cell::MutCell,
     driver::Driver,
@@ -93,6 +92,10 @@ impl Driver<SdlUserdata> for AudioState {
 }
 
 #[allow(unused)]
+// SAFETY: the runtime is single-threaded (`flavor = "local"`), so the device never leaves the
+// thread that opened it. Revisit this if the runtime becomes multi-threaded.
+unsafe impl Send for ProcessAudioState {}
+
 pub struct ProcessAudioState {
     device: AudioDevice<SampleQueue>,
 }
