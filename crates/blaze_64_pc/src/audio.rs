@@ -1,0 +1,100 @@
+mod sample_queue;
+
+use crate::SdlUserdata;
+use crate::audio::sample_queue::WeakWrapper;
+use blaze_64::{
+    cell::mut_cell::MutCell,
+    driver::Driver,
+    kernel::{Kernel, ProcessContext, ProcessLinker},
+    system_functions,
+};
+use sample_queue::SampleQueue;
+use sdl2::audio::{AudioDevice, AudioSpecDesired};
+use std::{
+    any::Any,
+    ops::DerefMut,
+    sync::{Arc, Mutex},
+};
+
+const AUDIO_SPEC: AudioSpecDesired = AudioSpecDesired {
+    freq: Some(sample_queue::SAMPLE_RATE),
+    channels: Some(2),
+    samples: None,
+};
+
+pub struct AudioState {}
+
+impl AudioState {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+impl Driver<SdlUserdata> for AudioState {
+    fn name(&self) -> &'static str {
+        "driver_audio"
+    }
+
+    fn update(&mut self, _kernel: &'static MutCell<Kernel<SdlUserdata>>, _: &mut SdlUserdata) {}
+
+    fn create_process_state(
+        &mut self,
+        _: &'static MutCell<Kernel<SdlUserdata>>,
+        userdata: &mut SdlUserdata,
+    ) -> Option<Box<dyn Any + Send>> {
+        let device = userdata
+            .audio
+            .open_playback(None, &AUDIO_SPEC, |spec| SampleQueue::new())
+            .unwrap();
+        Some(Box::new(ProcessAudioState::new(device)))
+    }
+
+    fn register_functions(
+        &self,
+        linker: &mut ProcessLinker<SdlUserdata>,
+        id: usize,
+    ) -> wasmtime::Result<()> {
+        let name = self.name();
+
+        linker.func_wrap(
+            name,
+            "play_sound",
+            move |mut ctx: ProcessContext<SdlUserdata>,
+                  sound_ptr: i32,
+                  sound_len: u32,
+                  left_volume: i32,
+                  right_volume: i32|
+                  -> u32 {
+                let left_volume = left_volume.min(255) as u8;
+                let right_volume = right_volume.min(255) as u8;
+
+                let sound = system_functions::get_memory(&ctx, sound_ptr, sound_len);
+
+                ctx.data_mut()
+                    .get_driver_state_mut::<ProcessAudioState>(id)
+                    .unwrap()
+                    .device
+                    .lock()
+                    .deref_mut()
+                    .play(sound, left_volume, right_volume) as u32
+            },
+        )?;
+
+        Ok(())
+    }
+
+    fn as_any(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+#[allow(unused)]
+pub struct ProcessAudioState {
+    device: AudioDevice<SampleQueue>,
+}
+
+impl ProcessAudioState {
+    pub fn new(device: AudioDevice<SampleQueue>) -> Self {
+        Self { device }
+    }
+}

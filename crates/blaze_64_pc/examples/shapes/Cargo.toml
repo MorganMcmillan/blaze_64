@@ -1,0 +1,12 @@
+[package]
+name = "shapes"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm_os = { path = "/home/morgan/projects/blaze_64/system_libraries/wasm_os" }
+graphics = { path = "/home/morgan/projects/blaze_64/system_libraries/graphics/" }
+screen = { path = "../../driver_libraries/screen" }
