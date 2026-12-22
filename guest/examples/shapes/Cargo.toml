@@ -1,5 +1,5 @@
 [package]
-name = "colors"
+name = "shapes"
 version = "0.1.0"
 edition = "2024"
 
@@ -8,4 +8,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wasm_os = { path = "../../system_libraries/wasm_os" }
-wit-bindgen = "0.60.0"
+graphics = { path = "../../system_libraries/graphics" }
+screen = { path = "../../driver_libraries/screen" }
