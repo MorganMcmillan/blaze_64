@@ -6,7 +6,7 @@ export!(App);
 
 struct App;
 
-type Framebuffer = [u8; draw::SCREEN_SIZE];
+type Framebuffer = [u8; screen::SCREEN_AREA];
 static mut COLOR: u8 = 255;
 
 fn set_pixel_idx(framebuffer: &mut Framebuffer, idx: usize, color: u8) {
@@ -23,10 +23,10 @@ fn set_pixel(framebuffer: &mut Framebuffer, x: usize, y: usize, color: u8) {
 }
 impl Guest for App {
     fn run() -> i32 {
-        let mut frambuffer = [0; draw::SCREEN_SIZE];
+        let mut frambuffer = [0; screen::SCREEN_AREA];
 
         wasm_os::spawn("color.wasm");
-        wasm_os::add_event_handler("set-color");
+        wasm_os::add_event_handler("set-color", set_color);
 
         loop {
             let mx = input::get_mouse_x() as usize;
@@ -39,15 +39,16 @@ impl Guest for App {
                 set_pixel(&mut frambuffer, mx + 1, my + 1, COLOR);
             }
 
-            draw::upload_framebuffer(&frambuffer);
+            screen::upload_framebuffer(&frambuffer);
             wasm_os::yield_now();
         }
     }
+}
 
-    fn set_color(_: u32) {
-        let color_data = wasm_os::get_event_data(1);
-        unsafe {
-            COLOR = color_data[0];
-        }
+extern "C" fn set_color(_: i32) {
+    let mut color = [0];
+    wasm_os::get_event_data(&mut color);
+    unsafe {
+        COLOR = color[0];
     }
 }

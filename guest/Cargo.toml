@@ -4,8 +4,7 @@ members = [
     "system_libraries/*",
     "driver_libraries/*",
     "examples/all_colors",
+    "examples/boot",
     "examples/color",
     "examples/shapes",
 ]
-# boot depends on the `draw` and `input` libraries, which don't exist yet
-exclude = ["examples/boot"]

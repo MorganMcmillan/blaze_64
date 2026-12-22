@@ -38,7 +38,9 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "resend_event",
         |ctx: ProcessContext<T>, to_pid: i32| -> i32 {
-            let event = ctx.data().kernel.get_current_event();
+            let Some(event) = ctx.data().kernel.get_current_event() else {
+                return -1;
+            };
             let pid = ctx.data().pid;
             ctx.data()
                 .kernel
@@ -54,9 +56,11 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
             let buf_ptr = buf_ptr as usize;
             let buf_len = buf_len as usize;
 
-            let event = ctx.data().kernel.get_current_event();
+            let Some(event) = ctx.data().kernel.get_current_event() else {
+                return;
+            };
             let mut data = event.data();
-            if data.len() < buf_len {
+            if data.len() > buf_len {
                 data = &data[..buf_len]
             }
 
@@ -66,7 +70,7 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
 
     linker.func_wrap("env", "get_event_sender", |ctx: ProcessContext<T>| -> i32 {
         let event = ctx.data().kernel.get_current_event();
-        event.sent_by_pid.as_i32()
+        event.map_or(0, |event| event.sent_by_pid.as_i32())
     })?;
 
     linker.func_wrap(

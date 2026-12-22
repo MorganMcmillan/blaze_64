@@ -73,12 +73,12 @@ impl SampleQueue {
         }
 
         if !self.push(left) {
-            self.skipped_right = Some(right);
-            return true;
+            return false;
         }
 
+        // The left channel is queued, so hold on to the right one until there is room
         if !self.push(right) {
-            return false;
+            self.skipped_right = Some(right);
         }
 
         true
@@ -106,5 +106,27 @@ impl AudioCallback for SampleQueue {
         for out_sample in out.iter_mut() {
             *out_sample = self.pop().unwrap_or(0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_queue_keeps_the_right_channel_for_later() {
+        let mut queue = SampleQueue::new();
+        for _ in 0..MAX_SAMPLES - 1 {
+            assert!(queue.push(0));
+        }
+
+        assert!(queue.push_sample(1, 2));
+        assert!(!queue.push_sample(3, 4));
+
+        for _ in 0..MAX_SAMPLES {
+            queue.pop();
+        }
+        assert!(queue.push_sample(3, 4));
+        assert_eq!([queue.pop(), queue.pop(), queue.pop()], [Some(2), Some(3), Some(4)]);
     }
 }

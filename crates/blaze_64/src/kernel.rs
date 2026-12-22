@@ -547,12 +547,9 @@ impl<T: 'static> Kernel<T> {
 
     /// Gets the currently handled event.
     /// This is used to allow programs to access the event's data.
-    pub fn get_current_event(&self) -> &Event {
-        unsafe {
-            self.current_event
-                .expect("Cannot get event data when outside of event handler or when handler is called without an event.")
-                .as_ref()
-        }
+    pub fn get_current_event(&self) -> Option<&Event> {
+        // SAFETY: the pointer is cleared as soon as the event's handler returns
+        self.current_event.map(|event| unsafe { event.as_ref() })
     }
 
     /// Gets the currently handled event's name.
@@ -587,6 +584,11 @@ impl<T: 'static> Kernel<T> {
 mod tests {
     use super::*;
     use std::io;
+
+    fn test_dir() -> &'static str {
+        std::fs::create_dir_all("test_dir").unwrap();
+        "test_dir"
+    }
 
     struct StateDriver;
 
@@ -653,7 +655,7 @@ mod tests {
 
     #[test]
     fn move_file_works() -> io::Result<()> {
-        let root_dir = "test_dir";
+        let root_dir = test_dir();
         let kernel: Kernel<()> = Kernel::new(root_dir.as_ref(), vec![]);
 
         let _ = kernel.create_directory("foo");
@@ -667,15 +669,15 @@ mod tests {
 
     #[test]
     fn copy_file_works() -> io::Result<()> {
-        let root_dir = "test_dir";
+        let root_dir = test_dir();
         let kernel: Kernel<()> = Kernel::new(root_dir.as_ref(), vec![]);
 
-        kernel.create_file("foo").unwrap();
-        kernel.copy_file("foo", "bar").unwrap();
-        assert!(kernel.is_file("bar"));
-        assert!(kernel.is_file("foo"));
-        kernel.delete_file("foo").unwrap();
-        kernel.delete_file("bar").unwrap();
+        kernel.create_file("copy_source").unwrap();
+        kernel.copy_file("copy_source", "copy_target").unwrap();
+        assert!(kernel.is_file("copy_target"));
+        assert!(kernel.is_file("copy_source"));
+        kernel.delete_file("copy_source").unwrap();
+        kernel.delete_file("copy_target").unwrap();
 
         Ok(())
     }
