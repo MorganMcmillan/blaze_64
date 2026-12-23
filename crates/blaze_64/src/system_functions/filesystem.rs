@@ -1,24 +1,49 @@
-use std::os::unix::ffi::OsStrExt as _;
+use std::{
+    io,
+    os::unix::ffi::OsStrExt as _,
+    path::PathBuf,
+    sync::Arc,
+    time::UNIX_EPOCH,
+};
+
+use cap_std::time::SystemTime;
 
 use crate::{
-    cell::ptr_cell::PtrCell,
+    async_file::AsyncFile,
+    cell::{mut_cell::MutCell, ptr_cell::PtrCell},
     id::Id,
     kernel::{ProcessContext, ProcessLinker},
     process::Process,
     system_functions::{get_memory, get_str},
 };
 
+/// Reads a path out of wasm memory, relative to the program's current directory.
+/// Every system function that takes a path must get it from here.
+fn get_path<T>(ctx: &ProcessContext<T>, ptr: i32, len: u32) -> Result<PathBuf, i32> {
+    Ok(ctx.data().resolve(get_str(ctx, ptr, len)?))
+}
+
+fn status<T>(result: io::Result<T>) -> i32 {
+    if result.is_ok() { 0 } else { -1 }
+}
+
+fn unix_seconds(time: io::Result<SystemTime>) -> i64 {
+    time.ok()
+        .and_then(|time| time.into_std().duration_since(UNIX_EPOCH).ok())
+        .map_or(-1, |duration| duration.as_secs() as i64)
+}
+
 pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Result<()> {
     linker.func_wrap(
         "env",
         "is_directory",
         |ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i32 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(_) => return 0,
             };
 
-            ctx.data().is_directory(path) as i32
+            ctx.data().kernel.filesystem.is_directory(path) as i32
         },
     )?;
 
@@ -26,12 +51,12 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "is_file",
         |ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i32 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(_) => return 0,
             };
 
-            ctx.data().is_file(path) as i32
+            ctx.data().kernel.filesystem.is_file(path) as i32
         },
     )?;
 
@@ -39,12 +64,12 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "file_exists",
         |ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i32 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(_) => return 0,
             };
 
-            ctx.data().file_exists(path) as i32
+            ctx.data().kernel.filesystem.exists(path) as i32
         },
     )?;
 
@@ -52,12 +77,15 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "file_size",
         |ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i32 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(_) => return -1,
             };
 
-            ctx.data().file_size(path)
+            match ctx.data().kernel.filesystem.size(path) {
+                Ok(size) => size as i32,
+                Err(_) => -1,
+            }
         },
     )?;
 
@@ -65,12 +93,12 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "file_created",
         |ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i64 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(_) => return -1,
             };
 
-            ctx.data().file_created(path)
+            unix_seconds(ctx.data().kernel.filesystem.created(path))
         },
     )?;
 
@@ -78,24 +106,24 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "file_accessed",
         |ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i64 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(_) => return -1,
             };
 
-            ctx.data().file_accessed(path)
+            unix_seconds(ctx.data().kernel.filesystem.accessed(path))
         },
     )?;
     linker.func_wrap(
         "env",
         "file_modified",
         |ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i64 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(_) => return -1,
             };
 
-            ctx.data().file_modified(path)
+            unix_seconds(ctx.data().kernel.filesystem.modified(path))
         },
     )?;
 
@@ -103,12 +131,19 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "open_file",
         |mut ctx: ProcessContext<T>, path_ptr: i32, path_len: u32, mode: i32| {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(_) => return 0,
             };
 
-            ctx.data_mut().open_file(path, mode).as_i32()
+            match ctx.data().kernel.filesystem.open(path, mode as u8) {
+                Ok(file) => ctx
+                    .data_mut()
+                    .open_files
+                    .new_id(Arc::new(MutCell::new(AsyncFile::File(file))))
+                    .as_i32(),
+                Err(_) => 0,
+            }
         },
     )?;
 
@@ -161,12 +196,12 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "prepare_path_contents",
         |mut ctx: ProcessContext<T>, (path_ptr, path_len): (i32, u32)| {
             Box::new(async move {
-                let path = match get_str(&ctx, path_ptr, path_len) {
+                let path = match get_path(&ctx, path_ptr, path_len) {
                     Ok(p) => p,
                     Err(e) => return e,
                 };
 
-                let contents = match ctx.data_mut().read_entire_file(path).await {
+                let contents = match ctx.data().kernel.filesystem.read(path) {
                     Ok(c) => c,
                     Err(_) => return -1,
                 };
@@ -201,18 +236,14 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         |mut ctx: ProcessContext<T>,
          (path_ptr, path_len, src_ptr, src_len): (i32, u32, i32, u32)| {
             Box::new(async move {
-                let path = match get_str(&ctx, path_ptr, path_len) {
+                let path = match get_path(&ctx, path_ptr, path_len) {
                     Ok(p) => p,
                     Err(e) => return e,
                 };
 
                 let src = get_memory(&ctx, src_ptr, src_len);
 
-                if ctx.data_mut().write_entire_file(path, src).await.is_ok() {
-                    0
-                } else {
-                    -1
-                }
+                status(ctx.data().kernel.filesystem.write(path, src).await)
             })
         },
     )?;
@@ -256,12 +287,16 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "change_directory",
         |mut ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i32 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(p) => p,
                 Err(e) => return e,
             };
 
-            ctx.data_mut().change_directory(path)
+            if !ctx.data().kernel.filesystem.is_directory(&path) {
+                return -1;
+            }
+            ctx.data_mut().current_working_directory = path;
+            0
         },
     )?;
 
@@ -274,16 +309,16 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
          to_ptr: i32,
          to_len: u32|
          -> i32 {
-            let from = match get_str(&ctx, from_ptr, from_len) {
+            let from = match get_path(&ctx, from_ptr, from_len) {
                 Ok(f) => f,
                 Err(e) => return e,
             };
-            let to = match get_str(&ctx, to_ptr, to_len) {
+            let to = match get_path(&ctx, to_ptr, to_len) {
                 Ok(t) => t,
                 Err(e) => return e,
             };
 
-            ctx.data_mut().move_file(from, to)
+            status(ctx.data().kernel.filesystem.rename(from, to))
         },
     )?;
 
@@ -296,16 +331,16 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
          to_ptr: i32,
          to_len: u32|
          -> i32 {
-            let from = match get_str(&ctx, from_ptr, from_len) {
+            let from = match get_path(&ctx, from_ptr, from_len) {
                 Ok(f) => f,
                 Err(e) => return e,
             };
-            let to = match get_str(&ctx, to_ptr, to_len) {
+            let to = match get_path(&ctx, to_ptr, to_len) {
                 Ok(t) => t,
                 Err(e) => return e,
             };
 
-            ctx.data_mut().copy_file(from, to)
+            status(ctx.data().kernel.filesystem.copy(from, to))
         },
     )?;
 
@@ -313,12 +348,12 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "delete_file",
         |mut ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i32 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(f) => f,
                 Err(e) => return e,
             };
 
-            ctx.data_mut().delete_file(path)
+            status(ctx.data().kernel.filesystem.remove(path))
         },
     )?;
 
@@ -326,12 +361,12 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "create_directory",
         |mut ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i32 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(f) => f,
                 Err(e) => return e,
             };
 
-            ctx.data_mut().create_directory(path)
+            status(ctx.data().kernel.filesystem.create_directory(path))
         },
     )?;
 
@@ -339,12 +374,15 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "read_dir",
         |mut ctx: ProcessContext<T>, path_ptr: i32, path_len: u32| -> i32 {
-            let path = match get_str(&ctx, path_ptr, path_len) {
+            let path = match get_path(&ctx, path_ptr, path_len) {
                 Ok(f) => f,
                 Err(e) => return e,
             };
 
-            ctx.data_mut().iter_directory(path).as_i32()
+            match ctx.data().kernel.filesystem.read_directory(path) {
+                Ok(entries) => ctx.data_mut().directory_iterators.new_id(entries).as_i32(),
+                Err(_) => 0,
+            }
         },
     )?;
 

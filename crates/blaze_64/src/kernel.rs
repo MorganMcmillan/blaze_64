@@ -1,18 +1,13 @@
 use std::{
     any::Any,
     collections::{HashMap, hash_map::Entry},
-    io::{self, ErrorKind::NotFound, Read},
+    io,
     path::{Path, PathBuf},
     ptr::NonNull,
     sync::Arc,
     time::Duration,
 };
 
-use cap_std::time::SystemTime;
-use cap_std::{
-    ambient_authority,
-    fs::{MetadataExt, OpenOptions, ReadDir},
-};
 use string_interner::{StringInterner, backend::StringBackend, symbol::SymbolU32};
 use tokio::task;
 use wasmtime::{Caller, Config, Engine};
@@ -22,6 +17,7 @@ use crate::{
     cell::mut_cell::MutCell,
     driver::Driver,
     event::Event,
+    filesystem::Filesystem,
     id::{Id, IdStore},
     process::Process,
     wasm_process::WasmProcess,
@@ -33,18 +29,21 @@ pub type ProcessContext<'a, T> = Caller<'a, Process<T>>;
 
 pub const ROOT_PID: Pid = Id::new(1);
 
-pub const FILE_READ: u8 = 0b0;
-pub const FILE_WRITE: u8 = 0b1;
-pub const FILE_APPEND: u8 = 0b10;
-pub const FILE_CREATE: u8 = 0b100;
-pub const FILE_TRUNCATE: u8 = 0b1000;
-
 #[derive(Debug)]
 pub enum CreateProcessError {
     FileNotFound,
     InvalidWasm,
     IncorrectFileType,
     Other,
+}
+
+impl From<io::Error> for CreateProcessError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::FileNotFound,
+            _ => Self::Other,
+        }
+    }
 }
 
 /// A kernel is the central construct of Blaze-64.
@@ -60,8 +59,8 @@ pub struct Kernel<T: 'static> {
     process_names: HashMap<Box<str>, Pid>,
     current_event: Option<NonNull<Event>>,
     interned_event_names: StringInterner<StringBackend>,
-    // The top-level directory for which programs can be executed from
-    ambient_dir: cap_std::fs::Dir,
+    /// The files that programs can access, and are executed from
+    pub filesystem: Filesystem,
 }
 
 unsafe impl<T> Send for Kernel<T> {}
@@ -71,12 +70,12 @@ const BIOS_BOOT_PROCESS: &str = "bios/boot.wasm";
 const ROM_BOOT_PROCESS: &str = "rom/boot.wasm";
 const USER_BOOT_PROCESS: &str = "boot.wasm";
 
-fn create_system_folders(root_dir: &cap_std::fs::Dir) {
+fn create_system_folders(filesystem: &Filesystem) {
     // TODO: replace with actually placing files inside these directories, when I figure out how to
     // do that
-    let _ = root_dir.create_dir("bios");
-    let _ = root_dir.create_dir("bios/bin");
-    let _ = root_dir.create_dir("bios/lib");
+    let _ = filesystem.create_directory("bios");
+    let _ = filesystem.create_directory("bios/bin");
+    let _ = filesystem.create_directory("bios/lib");
 }
 
 impl<T: 'static> Kernel<T> {
@@ -103,10 +102,8 @@ impl<T: 'static> Kernel<T> {
             }
         });
 
-        let ambient_dir =
-            cap_std::fs::Dir::open_ambient_dir(root_dir, ambient_authority()).unwrap();
-
-        create_system_folders(&ambient_dir);
+        let filesystem = Filesystem::new(root_dir).unwrap();
+        create_system_folders(&filesystem);
 
         Self {
             engine,
@@ -116,7 +113,7 @@ impl<T: 'static> Kernel<T> {
             process_names: HashMap::new(),
             current_event: None,
             interned_event_names: StringInterner::new(),
-            ambient_dir,
+            filesystem,
         }
     }
 
@@ -231,7 +228,7 @@ impl<T: 'static> Kernel<T> {
             return Err(CreateProcessError::IncorrectFileType);
         }
 
-        let binary = kernel.read_file(path)?;
+        let binary = kernel.filesystem.read(path)?;
         let path = std::path::Path::new(path);
         let label = path
             .file_stem()
@@ -343,120 +340,6 @@ impl<T: 'static> Kernel<T> {
                 }
             }
         }
-    }
-
-    // Files
-
-    /// Checks if `path` is a directory.
-    pub fn is_directory(&self, path: impl AsRef<Path>) -> bool {
-        self.ambient_dir.is_dir(path)
-    }
-
-    /// Checks if `path` is a file.
-    pub fn is_file(&self, path: impl AsRef<Path>) -> bool {
-        self.ambient_dir.is_file(path)
-    }
-
-    /// Checks if anything exists as `path`.
-    pub fn file_exists(&self, path: impl AsRef<Path>) -> bool {
-        self.ambient_dir.exists(path)
-    }
-
-    /// Gets the size of the file at `path`.
-    pub fn file_size(&self, path: impl AsRef<Path>) -> io::Result<u64> {
-        self.ambient_dir.metadata(path).map(|md| md.size())
-    }
-
-    /// Gets the time the file at `path` was created.
-    pub fn file_created(&self, path: impl AsRef<Path>) -> io::Result<SystemTime> {
-        self.ambient_dir.metadata(path).and_then(|md| md.created())
-    }
-
-    /// Gets the time the file at `path` was last accessed.
-    pub fn file_accessed(&self, path: impl AsRef<Path>) -> io::Result<SystemTime> {
-        self.ambient_dir.metadata(path).and_then(|md| md.accessed())
-    }
-
-    /// Gets the time the file at `path` was last modified.
-    pub fn file_modified(&self, path: impl AsRef<Path>) -> io::Result<SystemTime> {
-        self.ambient_dir.metadata(path).and_then(|md| md.modified())
-    }
-
-    /// Opens `path` as a custom [AsyncFile].
-    pub fn open_async_file(
-        &self,
-        path: impl AsRef<Path>,
-        mode: u8,
-    ) -> Result<tokio::fs::File, io::Error> {
-        let mut options = OpenOptions::new();
-        if mode & FILE_WRITE != 0 {
-            options.write(true);
-        } else {
-            options.read(true);
-        }
-        if mode & FILE_APPEND != 0 {
-            options.append(true);
-        }
-        if mode & FILE_CREATE != 0 {
-            options.create(true);
-        }
-        if mode & FILE_TRUNCATE != 0 {
-            options.truncate(true);
-        }
-
-        let file = self.ambient_dir.open_with(path, &options)?;
-        Ok(tokio::fs::File::from_std(file.into_std()))
-    }
-
-    /// Reads the entire contents of `path`.
-    pub fn read_file(&self, path: impl AsRef<Path>) -> Result<Vec<u8>, CreateProcessError> {
-        let mut file = match self.ambient_dir.open(path.as_ref()) {
-            Ok(f) => f,
-            Err(e) => match e.kind() {
-                NotFound => return Err(CreateProcessError::FileNotFound),
-                _ => return Err(CreateProcessError::Other),
-            },
-        };
-
-        let mut bytes = Vec::with_capacity(1 << 12);
-        if file.read_to_end(&mut bytes).is_err() {
-            return Err(CreateProcessError::Other);
-        }
-
-        Ok(bytes)
-    }
-
-    /// Moves the file/directory `from` to `to`.
-    pub fn move_file(&self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
-        self.ambient_dir.rename(from, &self.ambient_dir, to)
-    }
-
-    /// Copies the file `from` to `to`.
-    pub fn copy_file(&self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
-        self.ambient_dir.copy(from, &self.ambient_dir, to)
-    }
-
-    /// Deletes `path`.
-    pub fn delete_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
-        self.ambient_dir
-            .remove_file(&path)
-            .or_else(|_| self.ambient_dir.remove_dir_all(&path))
-    }
-
-    /// Creates a new directory at `path`.
-    pub fn create_directory(&self, path: impl AsRef<Path>) -> io::Result<()> {
-        self.ambient_dir.create_dir(path)
-    }
-
-    /// Creates an iterator for the contents of `path`.
-    pub fn read_directory(&self, path: impl AsRef<Path>) -> io::Result<ReadDir> {
-        self.ambient_dir.read_dir(path)
-    }
-
-    #[allow(unused)]
-    /// Creates a new file at `path`.
-    pub fn create_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
-        self.ambient_dir.create(path).map(|_| ())
     }
 
     // Drivers
@@ -595,12 +478,6 @@ impl<T: 'static> Kernel<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io;
-
-    fn test_dir() -> &'static str {
-        std::fs::create_dir_all("test_dir").unwrap();
-        "test_dir"
-    }
 
     struct StateDriver;
 
@@ -665,32 +542,53 @@ mod tests {
         assert_eq!(created, 1);
     }
 
-    #[test]
-    fn move_file_works() -> io::Result<()> {
-        let root_dir = test_dir();
-        let kernel: Kernel<()> = Kernel::new(root_dir.as_ref(), vec![]);
+    /// Every path a program passes must be relative to its current directory.
+    const PATHS: &str = r#"(module
+      (import "env" "create_directory" (func $mkdir (param i32 i32) (result i32)))
+      (import "env" "change_directory" (func $cd (param i32 i32) (result i32)))
+      (import "env" "write_path" (func $write (param i32 i32 i32 i32) (result i32)))
+      (import "env" "file_size" (func $size (param i32 i32) (result i32)))
+      (import "env" "file_modified" (func $modified (param i32 i32) (result i64)))
+      (import "env" "read_dir" (func $read_dir (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "d")
+      (data (i32.const 1) "f")
+      (data (i32.const 2) "hello")
+      (data (i32.const 7) "/")
+      (data (i32.const 8) "/ok")
+      (func (export "run") (result i32)
+        (drop (call $mkdir (i32.const 0) (i32.const 1)))
+        (drop (call $cd (i32.const 0) (i32.const 1)))
+        (drop (call $write (i32.const 1) (i32.const 1) (i32.const 2) (i32.const 5)))
+        (if (i32.ne (call $size (i32.const 1) (i32.const 1)) (i32.const 5)) (then unreachable))
+        (if (i64.lt_s (call $modified (i32.const 1) (i32.const 1)) (i64.const 0))
+          (then unreachable))
+        (if (i32.eqz (call $read_dir (i32.const 7) (i32.const 1))) (then unreachable))
+        (if (call $cd (i32.const 7) (i32.const 1)) (then unreachable))
+        (drop (call $write (i32.const 8) (i32.const 3) (i32.const 2) (i32.const 5)))
+        (i32.const 0)))"#;
 
-        let _ = kernel.create_directory("foo");
-        kernel.move_file("foo", "bar").unwrap();
-        assert!(kernel.is_directory("bar"));
-        assert!(!kernel.file_exists("foo"));
-        kernel.delete_file("bar").unwrap();
+    #[tokio::test]
+    async fn program_paths_follow_the_current_directory() {
+        let root_dir =
+            std::env::temp_dir().join(format!("blaze_64_paths_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root_dir);
+        std::fs::create_dir_all(&root_dir).unwrap();
+        std::fs::write(root_dir.join("boot.wasm"), PATHS).unwrap();
 
-        Ok(())
-    }
+        let kernel: &'static MutCell<Kernel<()>> = Box::leak(Box::new(MutCell::new(
+            Kernel::new(&root_dir, vec![]),
+        )));
+        Kernel::run_boot(kernel).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !kernel.root_exited() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
 
-    #[test]
-    fn copy_file_works() -> io::Result<()> {
-        let root_dir = test_dir();
-        let kernel: Kernel<()> = Kernel::new(root_dir.as_ref(), vec![]);
-
-        kernel.create_file("copy_source").unwrap();
-        kernel.copy_file("copy_source", "copy_target").unwrap();
-        assert!(kernel.is_file("copy_target"));
-        assert!(kernel.is_file("copy_source"));
-        kernel.delete_file("copy_source").unwrap();
-        kernel.delete_file("copy_target").unwrap();
-
-        Ok(())
+        assert_eq!(std::fs::read(root_dir.join("d/f")).unwrap(), b"hello");
+        assert!(root_dir.join("ok").is_file(), "a check in the program failed");
     }
 }

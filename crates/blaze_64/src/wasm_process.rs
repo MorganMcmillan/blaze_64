@@ -76,7 +76,7 @@ fn load_libraries<T>(
         library_path.push(library);
         library_path.set_extension("wasm");
 
-        kernel.read_file(library_path).ok()
+        kernel.filesystem.read(library_path).ok()
     }
 
     for library in libraries.iter().cloned() {

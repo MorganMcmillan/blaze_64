@@ -3,15 +3,12 @@
 use std::{
     any::Any,
     collections::HashMap,
-    io,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::Arc,
-    time::UNIX_EPOCH,
 };
 
 use string_interner::symbol::SymbolU32;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use wasmtime::ModuleExport;
@@ -21,9 +18,10 @@ use crate::{
     cell::mut_cell::MutCell,
     cell::ptr_cell::PtrCell,
     event::Event,
+    filesystem,
     graphics::graphics_state::GraphicsState,
     id::{Id, IdStore},
-    kernel::{FILE_CREATE, FILE_WRITE, Kernel, Pid},
+    kernel::{Kernel, Pid},
     wasm_process::WasmProcess,
 };
 
@@ -197,185 +195,20 @@ impl<T> Process<T> {
 
     // Files
 
-    // Gets the absolute path relative to this process' current working directory.
-    fn get_absolute_path(&self, path: &Path) -> PathBuf {
-        if let Ok(abs_path) = path.strip_prefix("/") {
-            abs_path.to_path_buf()
-        } else {
-            let mut relative_path = self.current_working_directory.clone();
-            relative_path.push(path);
-            relative_path
-        }
+    /// Turns a path given by this program into one that the filesystem understands.
+    pub fn resolve(&self, path: impl AsRef<Path>) -> PathBuf {
+        filesystem::resolve(&self.current_working_directory, path.as_ref())
     }
 
-    pub fn is_directory(&self, path: impl AsRef<Path>) -> bool {
-        self.kernel
-            .is_directory(self.get_absolute_path(path.as_ref()))
-    }
-
-    pub fn is_file(&self, path: impl AsRef<Path>) -> bool {
-        self.kernel.is_file(self.get_absolute_path(path.as_ref()))
-    }
-
-    pub fn file_exists(&self, path: impl AsRef<Path>) -> bool {
-        self.kernel
-            .file_exists(self.get_absolute_path(path.as_ref()))
-    }
-
-    pub fn file_size(&self, path: impl AsRef<Path>) -> i32 {
-        match self.kernel.file_size(path) {
-            Ok(size) => size as i32,
-            Err(_) => -1,
-        }
-    }
-
-    pub fn file_created(&self, path: impl AsRef<Path>) -> i64 {
-        self.kernel
-            .file_created(path)
-            .map(time_since_unix_epoch)
-            .unwrap_or(-1)
-    }
-
-    pub fn file_accessed(&self, path: impl AsRef<Path>) -> i64 {
-        self.kernel
-            .file_accessed(path)
-            .map(time_since_unix_epoch)
-            .unwrap_or(-1)
-    }
-
-    pub fn file_modified(&self, path: impl AsRef<Path>) -> i64 {
-        self.kernel
-            .file_modified(path)
-            .map(time_since_unix_epoch)
-            .unwrap_or(-1)
-    }
-
-    pub fn open_file(&mut self, path: impl AsRef<Path>, mode: i32) -> Id {
-        let path = self.get_absolute_path(path.as_ref());
-
-        let file = match self
-            .kernel
-            .borrow_static()
-            .open_async_file(&path, mode as u8)
-        {
-            Ok(f) => f,
-            Err(_) => return Id::default(),
-        };
-
-        self.open_files
-            .new_id(Arc::new(MutCell::new(AsyncFile::File(file))))
-    }
-
-    pub fn foo_file(&self, fd: Id) -> Arc<MutCell<AsyncFile>> {
+    pub fn file_or_null(&self, fd: Id) -> Arc<MutCell<AsyncFile>> {
         self.open_files
             .data(fd)
             .cloned()
             .unwrap_or_else(|| Arc::new(MutCell::new(AsyncFile::Null)))
     }
 
-    pub async fn read_entire_file(&mut self, path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
-        let path = self.get_absolute_path(path.as_ref());
-
-        let mut file = self.kernel.borrow_static().open_async_file(&path, 0)?;
-
-        let mut contents = Vec::with_capacity(64);
-
-        file.read_to_end(&mut contents).await?;
-
-        Ok(contents)
-    }
-
-    pub async fn write_entire_file(
-        &mut self,
-        path: impl AsRef<Path>,
-        contents: &[u8],
-    ) -> io::Result<()> {
-        let path = self.get_absolute_path(path.as_ref());
-
-        let mut file = self
-            .kernel
-            .borrow_static()
-            .open_async_file(&path, FILE_WRITE | FILE_CREATE)?;
-
-        file.write_all(contents).await
-    }
-
-    fn set_current_directory(&mut self, path: &Path) -> i32 {
-        if self.kernel.is_directory(path) {
-            self.current_working_directory = path.into();
-            0
-        } else {
-            -1
-        }
-    }
-    pub fn change_directory(&mut self, path: impl AsRef<Path>) -> i32 {
-        self.set_current_directory(&self.get_absolute_path(path.as_ref()))
-    }
-
-    pub fn move_file(&mut self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> i32 {
-        if self
-            .kernel
-            .move_file(
-                self.get_absolute_path(from.as_ref()),
-                self.get_absolute_path(to.as_ref()),
-            )
-            .is_ok()
-        {
-            0
-        } else {
-            -1
-        }
-    }
-
-    pub fn copy_file(&mut self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> i32 {
-        if self
-            .kernel
-            .copy_file(
-                self.get_absolute_path(from.as_ref()),
-                self.get_absolute_path(to.as_ref()),
-            )
-            .is_ok()
-        {
-            0
-        } else {
-            -1
-        }
-    }
-
-    pub fn delete_file(&mut self, path: impl AsRef<Path>) -> i32 {
-        if self
-            .kernel
-            .delete_file(self.get_absolute_path(path.as_ref()))
-            .is_ok()
-        {
-            0
-        } else {
-            -1
-        }
-    }
-
-    pub fn create_directory(&mut self, path: impl AsRef<Path>) -> i32 {
-        if self
-            .kernel
-            .create_directory(self.get_absolute_path(path.as_ref()))
-            .is_ok()
-        {
-            0
-        } else {
-            -1
-        }
-    }
-
     pub fn get_file(&mut self, fd: Id) -> Option<&mut Arc<MutCell<AsyncFile>>> {
         self.open_files.data_mut(fd)
-    }
-
-    pub fn iter_directory(&mut self, path: impl AsRef<Path>) -> Id {
-        let Ok(iter) = self.kernel.read_directory(path) else {
-            return Id::default();
-        };
-
-        self.directory_iterators.new_id(iter)
     }
 
     // Events
@@ -499,11 +332,4 @@ impl<T> Process<T> {
             "Expected memory slice '{mem_name}' to be within bounds."
         );
     }
-}
-
-fn time_since_unix_epoch(time: cap_std::time::SystemTime) -> i64 {
-    time.into_std()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(-1)
 }

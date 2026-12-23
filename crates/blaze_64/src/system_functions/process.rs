@@ -70,9 +70,9 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
                     path,
                     pid,
                     args.into_boxed_slice(),
-                    ctx.data().foo_file(Id::from_i32(stdin)),
-                    ctx.data().foo_file(Id::from_i32(stdout)),
-                    ctx.data().foo_file(Id::from_i32(stderr)),
+                    ctx.data().file_or_null(Id::from_i32(stdin)),
+                    ctx.data().file_or_null(Id::from_i32(stdout)),
+                    ctx.data().file_or_null(Id::from_i32(stderr)),
                 )
                 .await
                 {

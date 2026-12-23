@@ -8,5 +8,6 @@ mod wasm_process;
 pub mod byte_builder;
 pub mod cell;
 pub mod driver;
+pub mod filesystem;
 pub mod kernel;
 pub mod system_functions;
