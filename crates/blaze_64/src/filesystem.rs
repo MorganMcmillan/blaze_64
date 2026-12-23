@@ -112,9 +112,9 @@ impl Filesystem {
         self.root.read(path)
     }
 
-    /// Writes `contents` over the start of `path`, creating it if needed.
+    /// Replaces the contents of `path`, creating it if needed.
     pub async fn write(&self, path: impl AsRef<Path>, contents: &[u8]) -> io::Result<()> {
-        let mut file = self.open(path, FILE_WRITE | FILE_CREATE)?;
+        let mut file = self.open(path, FILE_WRITE | FILE_CREATE | FILE_TRUNCATE)?;
         file.write_all(contents).await?;
         file.flush().await
     }
@@ -168,6 +168,15 @@ mod tests {
         assert_eq!(resolve(cwd, Path::new("a")), Path::new("home/a"));
         assert_eq!(resolve(cwd, Path::new("/a")), Path::new("a"));
         assert!(filesystem("root").is_directory(resolve(cwd, Path::new("/"))));
+    }
+
+    #[tokio::test]
+    async fn writing_replaces_the_old_contents() -> io::Result<()> {
+        let fs = filesystem("write");
+        fs.write("f", b"a long line").await?;
+        fs.write("f", b"short").await?;
+        assert_eq!(fs.read("f")?, b"short");
+        Ok(())
     }
 
     #[test]

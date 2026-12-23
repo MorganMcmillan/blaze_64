@@ -147,8 +147,9 @@ impl<T> Process<T> {
 
     pub fn next_child(&mut self) -> Pid {
         if let Some(index) = &mut self.child_iter_index {
-            if let Some(child) = self.children.get(*index as usize) {
-                *child
+            if let Some(&child) = self.children.get(*index as usize) {
+                *index += 1;
+                child
             } else {
                 self.child_iter_index = None;
                 Pid::default()

@@ -282,6 +282,7 @@ impl<T: 'static> Kernel<T> {
 
     pub fn delete_process(&mut self, pid: Pid) {
         self.processes.delete_id(pid);
+        self.process_names.retain(|_, named| *named != pid);
     }
 
     pub fn get_process(&self, pid: Pid) -> Option<&WasmProcess<T>> {
@@ -533,5 +534,34 @@ mod tests {
 
         assert_eq!(std::fs::read(root_dir.join("d/f")).unwrap(), b"hello");
         assert!(root_dir.join("ok").is_file(), "a check in the program failed");
+    }
+
+    #[tokio::test]
+    async fn children_are_listed_once_and_names_are_freed_on_delete() {
+        let root_dir =
+            std::env::temp_dir().join(format!("blaze_64_children_{}", std::process::id()));
+        std::fs::create_dir_all(&root_dir).unwrap();
+        std::fs::write(root_dir.join("empty.wasm"), "(module)").unwrap();
+        let kernel: &'static MutCell<Kernel<()>> = Box::leak(Box::new(MutCell::new(
+            Kernel::new(&root_dir, vec![]),
+        )));
+        let spawn = async |parent| {
+            Kernel::create_process(kernel, "empty.wasm", parent, Box::new([]), Stdio::null())
+                .await
+                .unwrap()
+        };
+        let parent = spawn(Pid::default()).await;
+        let children = [spawn(parent).await, spawn(parent).await];
+
+        let process = kernel.borrow_static().get_process_mut(parent).unwrap();
+        let data = process.store.data_mut();
+        data.iter_children();
+        let listed = [data.next_child(), data.next_child(), data.next_child()];
+        assert_eq!(listed, [children[0], children[1], Pid::default()]);
+
+        assert!(kernel.borrow_static().set_process_name(children[0], "server"));
+        kernel.borrow_static().delete_process(children[0]);
+        assert_eq!(kernel.get_pid_by_name("server"), Pid::default());
+        assert!(kernel.borrow_static().set_process_name(children[1], "server"));
     }
 }
