@@ -1,6 +1,5 @@
 #![allow(static_mut_refs)]
 
-use blaze_64::byte_builder::ByteBuilder;
 use sdl2::AudioSubsystem;
 use sdl2::event::Event;
 use sdl2::render::Canvas;
@@ -12,7 +11,7 @@ mod input;
 mod screen;
 
 use crate::audio::AudioState;
-use crate::input::{InputState, normalize_mouse_coordinates};
+use crate::input::{InputState, translate_event};
 use crate::screen::ScreenState;
 use blaze_64::cell::mut_cell::MutCell;
 use blaze_64::kernel::Kernel;
@@ -97,118 +96,16 @@ async fn main() -> wasmtime::Result<()> {
                         keycode: Some(sdl2::keyboard::Keycode::Escape),
                         ..
                     } => break 'running,
-                    Event::KeyDown {
-                        timestamp,
-                        window_id,
-                        keycode: Some(keycode),
-                        scancode,
-                        keymod,
-                        repeat,
-                    } => {
-                        let key = keycode.into_i32();
-                        if (0..256).contains(&key) {
-                            kernel.borrow_static().send_event_to_root(
-                                "key_down",
-                                &ByteBuilder::new().u8(key as u8).u8(repeat as u8).build(),
-                            );
-                        }
-                    }
-                    Event::KeyUp {
-                        timestamp,
-                        window_id,
-                        keycode: Some(keycode),
-                        scancode,
-                        keymod,
-                        repeat,
-                    } => {
-                        let key = keycode.into_i32();
-                        if (0..256).contains(&key) {
-                            kernel.borrow_static().send_event_to_root(
-                                "key_up",
-                                &ByteBuilder::new().u8(key as u8).u8(repeat as u8).build(),
-                            );
-                        }
-                    }
-                    Event::TextInput { text, .. } => {
-                        for character in text.chars() {
-                            kernel.borrow_static().send_event_to_root(
-                                "char",
-                                &ByteBuilder::new().i32(character as i32).build(),
-                            );
-                        }
-                    }
                     Event::MouseMotion { x, y, .. } => {
                         userdata.mouse_x = x;
                         userdata.mouse_y = y;
                     }
-                    Event::MouseButtonDown {
-                        timestamp,
-                        window_id,
-                        which,
-                        mouse_btn,
-                        clicks,
-                        x,
-                        y,
-                    } => {
-                        let btn = mouse_btn as u8;
-                        if btn != 0 {
-                            let btn = btn - 1;
-                            let (width, height) = userdata.canvas.window().size();
-                            let (mx, my) =
-                                normalize_mouse_coordinates(x, y, width as i32, height as i32);
-                            kernel.borrow_static().send_event_to_root(
-                                "mouse_click",
-                                &ByteBuilder::new()
-                                    .u16(mx)
-                                    .u16(my)
-                                    .u8(mouse_btn as u8)
-                                    .build(),
-                            );
+                    event => {
+                        let window = userdata.canvas.window().size();
+                        for (name, data) in translate_event(event, window) {
+                            kernel.borrow_static().send_event_to_root(name, &data);
                         }
                     }
-                    Event::MouseButtonUp {
-                        timestamp,
-                        window_id,
-                        which,
-                        mouse_btn,
-                        clicks,
-                        x,
-                        y,
-                    } => {
-                        let btn = mouse_btn as u8;
-                        if btn != 0 {
-                            let btn = btn - 1;
-                            let (width, height) = userdata.canvas.window().size();
-                            let (mx, my) =
-                                normalize_mouse_coordinates(x, y, width as i32, height as i32);
-                            kernel.borrow_static().send_event_to_root(
-                                "mouse_up",
-                                &ByteBuilder::new()
-                                    .u16(mx)
-                                    .u16(my)
-                                    .u8(mouse_btn as u8)
-                                    .build(),
-                            );
-                        }
-                    }
-                    Event::MouseWheel {
-                        timestamp,
-                        window_id,
-                        which,
-                        x,
-                        y,
-                        direction,
-                        precise_x,
-                        precise_y,
-                        mouse_x,
-                        mouse_y,
-                    } => {
-                        kernel.borrow_static().send_event_to_root(
-                            "mouse_scroll",
-                            &ByteBuilder::new().i32(y).i32(x).build(),
-                        );
-                    }
-                    _ => {}
                 }
             }
 
