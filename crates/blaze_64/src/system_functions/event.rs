@@ -38,7 +38,7 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
         "env",
         "resend_event",
         |ctx: ProcessContext<T>, to_pid: i32| -> i32 {
-            let Some(event) = ctx.data().kernel.get_current_event() else {
+            let Some(event) = ctx.data().kernel.events.current() else {
                 return -1;
             };
             let pid = ctx.data().pid;
@@ -56,7 +56,7 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
             let buf_ptr = buf_ptr as usize;
             let buf_len = buf_len as usize;
 
-            let Some(event) = ctx.data().kernel.get_current_event() else {
+            let Some(event) = ctx.data().kernel.events.current() else {
                 return;
             };
             let mut data = event.data();
@@ -69,7 +69,7 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
     )?;
 
     linker.func_wrap("env", "get_event_sender", |ctx: ProcessContext<T>| -> i32 {
-        let event = ctx.data().kernel.get_current_event();
+        let event = ctx.data().kernel.events.current();
         event.map_or(0, |event| event.sent_by_pid.as_i32())
     })?;
 
@@ -81,7 +81,7 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
                 Ok(n) => n,
                 Err(e) => return e,
             };
-            let interned_name = ctx.data().kernel.borrow_static().intern_event_name(name);
+            let interned_name = ctx.data().kernel.borrow_static().events.intern(name);
 
             let handler = ctx
                 .data()
@@ -104,7 +104,7 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
                 Ok(o) => o,
                 Err(e) => return e,
             };
-            let interned_name = ctx.data().kernel.borrow_static().intern_event_name(name);
+            let interned_name = ctx.data().kernel.borrow_static().events.intern(name);
 
             ctx.data_mut().remove_event_handler(interned_name);
             0
@@ -136,7 +136,7 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
                 return -1;
             };
 
-            let event_name = ctx.data().kernel.get_event_name(symbol);
+            let event_name = ctx.data().kernel.events.name(symbol);
             ctx.data_mut().prepare_bytes(event_name.as_bytes()) as i32
         },
     )?;

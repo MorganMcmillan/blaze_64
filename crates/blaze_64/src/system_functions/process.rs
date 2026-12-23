@@ -3,7 +3,7 @@ use tokio::task::yield_now;
 use crate::{
     cell::ptr_cell::PtrCell,
     id::Id,
-    kernel::{Kernel, Pid, ProcessContext, ProcessLinker},
+    kernel::{Kernel, Pid, ProcessContext, ProcessLinker, Stdio},
     system_functions::{get_memory, get_str},
 };
 
@@ -70,9 +70,11 @@ pub fn load_system_functions<T>(linker: &mut ProcessLinker<T>) -> wasmtime::Resu
                     path,
                     pid,
                     args.into_boxed_slice(),
-                    ctx.data().file_or_null(Id::from_i32(stdin)),
-                    ctx.data().file_or_null(Id::from_i32(stdout)),
-                    ctx.data().file_or_null(Id::from_i32(stderr)),
+                    Stdio {
+                        stdin: ctx.data().file_or_null(Id::from_i32(stdin)),
+                        stdout: ctx.data().file_or_null(Id::from_i32(stdout)),
+                        stderr: ctx.data().file_or_null(Id::from_i32(stderr)),
+                    },
                 )
                 .await
                 {

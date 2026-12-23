@@ -248,7 +248,8 @@ impl<T> WasmProcess<T> {
                 .data()
                 .kernel
                 .borrow_static()
-                .set_current_event(&raw mut event);
+                .events
+                .set_current(&raw mut event);
             let length = event.data().len();
 
             let result = handler.call_async(&mut store, length as i32).await;
@@ -258,11 +259,11 @@ impl<T> WasmProcess<T> {
             if let Err(e) = result
                 && !exited
             {
-                let event_name = store.data().kernel.get_event_name(sym);
+                let event_name = store.data().kernel.events.name(sym);
                 eprintln!("Error in event handler {}: {}", event_name, e);
             }
 
-            store.data().kernel.borrow_static().end_current_event();
+            store.data().kernel.borrow_static().events.end_current();
         }
 
         unsafe {

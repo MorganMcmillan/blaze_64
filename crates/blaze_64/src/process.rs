@@ -21,7 +21,7 @@ use crate::{
     filesystem,
     graphics::graphics_state::GraphicsState,
     id::{Id, IdStore},
-    kernel::{Kernel, Pid},
+    kernel::{Kernel, Pid, Stdio},
     wasm_process::WasmProcess,
 };
 
@@ -101,14 +101,12 @@ impl<T> Process<T> {
         environment: Environment,
         label: impl Into<Box<str>>,
         current_working_directory: PathBuf,
-        stdin: Arc<MutCell<AsyncFile>>,
-        stdout: Arc<MutCell<AsyncFile>>,
-        stderr: Arc<MutCell<AsyncFile>>,
+        stdio: Stdio,
     ) -> Self {
         let mut open_files = IdStore::new();
-        open_files.new_id(stdin);
-        open_files.new_id(stdout);
-        open_files.new_id(stderr);
+        open_files.new_id(stdio.stdin);
+        open_files.new_id(stdio.stdout);
+        open_files.new_id(stdio.stderr);
 
         Self {
             kernel,

@@ -2,13 +2,11 @@ use std::{
     any::Any,
     collections::{HashMap, hash_map::Entry},
     io,
-    path::{Path, PathBuf},
-    ptr::NonNull,
+    path::Path,
     sync::Arc,
     time::Duration,
 };
 
-use string_interner::{StringInterner, backend::StringBackend, symbol::SymbolU32};
 use tokio::task;
 use wasmtime::{Caller, Config, Engine};
 
@@ -16,7 +14,7 @@ use crate::{
     async_file::AsyncFile,
     cell::mut_cell::MutCell,
     driver::Driver,
-    event::Event,
+    event::{Event, EventRegistry},
     filesystem::Filesystem,
     id::{Id, IdStore},
     process::Process,
@@ -46,6 +44,34 @@ impl From<io::Error> for CreateProcessError {
     }
 }
 
+/// The standard files that a process starts with.
+pub struct Stdio {
+    pub stdin: Arc<MutCell<AsyncFile>>,
+    pub stdout: Arc<MutCell<AsyncFile>>,
+    pub stderr: Arc<MutCell<AsyncFile>>,
+}
+
+impl Stdio {
+    /// Uses the host's own standard files.
+    pub fn host() -> Self {
+        Self {
+            stdin: Arc::new(MutCell::new(AsyncFile::stdin())),
+            stdout: Arc::new(MutCell::new(AsyncFile::stdout())),
+            stderr: Arc::new(MutCell::new(AsyncFile::stderr())),
+        }
+    }
+
+    /// Reads nothing and discards all output.
+    pub fn null() -> Self {
+        let null = || Arc::new(MutCell::new(AsyncFile::Null));
+        Self {
+            stdin: null(),
+            stdout: null(),
+            stderr: null(),
+        }
+    }
+}
+
 /// A kernel is the central construct of Blaze-64.
 /// It represents an instance of a Blaze-64 computer.
 pub struct Kernel<T: 'static> {
@@ -57,8 +83,8 @@ pub struct Kernel<T: 'static> {
     pending_driver_states: Vec<Pid>,
     // A map of process names to Pids
     process_names: HashMap<Box<str>, Pid>,
-    current_event: Option<NonNull<Event>>,
-    interned_event_names: StringInterner<StringBackend>,
+    /// Interned event names, and the event being handled
+    pub(crate) events: EventRegistry,
     /// The files that programs can access, and are executed from
     pub filesystem: Filesystem,
 }
@@ -111,8 +137,7 @@ impl<T: 'static> Kernel<T> {
             processes: IdStore::new(),
             pending_driver_states: Vec::new(),
             process_names: HashMap::new(),
-            current_event: None,
-            interned_event_names: StringInterner::new(),
+            events: EventRegistry::default(),
             filesystem,
         }
     }
@@ -142,63 +167,12 @@ impl<T: 'static> Kernel<T> {
         kernel: &'static MutCell<Kernel<T>>,
     ) -> Result<(), CreateProcessError> {
         let root_pid = Kernel::create_boot_process(kernel).await?;
-        let root = kernel.borrow_static().get_process_mut(root_pid).unwrap();
-        let join_handle = task::spawn(root.run());
-
-        kernel
-            .borrow_static()
-            .get_process_mut(root_pid)
-            .unwrap()
-            .store
-            .data_mut()
-            .set_join_handle(join_handle);
-
+        Kernel::start(kernel, root_pid);
         Ok(())
     }
 
-    async fn create_boot_process(
-        kernel: &'static MutCell<Kernel<T>>,
-    ) -> Result<Pid, CreateProcessError> {
-        async fn create_boot_process<T>(
-            kernel: &'static MutCell<Kernel<T>>,
-            path: &str,
-        ) -> Result<Pid, CreateProcessError> {
-            Kernel::create_process(
-                kernel,
-                path,
-                Pid::default(),
-                Box::new([]),
-                Arc::new(MutCell::new(AsyncFile::stdin())),
-                Arc::new(MutCell::new(AsyncFile::stdout())),
-                Arc::new(MutCell::new(AsyncFile::stderr())),
-            )
-            .await
-        }
-
-        match create_boot_process(kernel, USER_BOOT_PROCESS).await {
-            Err(CreateProcessError::FileNotFound) => {
-                match create_boot_process(kernel, ROM_BOOT_PROCESS).await {
-                    Err(CreateProcessError::FileNotFound) => {
-                        create_boot_process(kernel, BIOS_BOOT_PROCESS).await
-                    }
-                    result => result,
-                }
-            }
-            result => result,
-        }
-    }
-
-    /// Executes a new wasm process.
-    pub async fn run_process(
-        kernel: &'static MutCell<Kernel<T>>,
-        path: &str,
-        parent: Pid,
-        args: Box<[Box<[u8]>]>,
-        stdin: Arc<MutCell<AsyncFile>>,
-        stdout: Arc<MutCell<AsyncFile>>,
-        stderr: Arc<MutCell<AsyncFile>>,
-    ) -> Result<Pid, CreateProcessError> {
-        let pid = Kernel::create_process(kernel, path, parent, args, stdin, stdout, stderr).await?;
+    /// Begins running a created process in its own task.
+    fn start(kernel: &'static MutCell<Kernel<T>>, pid: Pid) {
         let process = kernel.borrow_static().get_process_mut(pid).unwrap();
         let join_handle = task::spawn(process.run());
 
@@ -209,6 +183,32 @@ impl<T: 'static> Kernel<T> {
             .store
             .data_mut()
             .set_join_handle(join_handle);
+    }
+
+    async fn create_boot_process(
+        kernel: &'static MutCell<Kernel<T>>,
+    ) -> Result<Pid, CreateProcessError> {
+        for path in [USER_BOOT_PROCESS, ROM_BOOT_PROCESS, BIOS_BOOT_PROCESS] {
+            match Kernel::create_process(kernel, path, Pid::default(), Box::new([]), Stdio::host())
+                .await
+            {
+                Err(CreateProcessError::FileNotFound) => continue,
+                result => return result,
+            }
+        }
+        Err(CreateProcessError::FileNotFound)
+    }
+
+    /// Executes a new wasm process.
+    pub async fn run_process(
+        kernel: &'static MutCell<Kernel<T>>,
+        path: &str,
+        parent: Pid,
+        args: Box<[Box<[u8]>]>,
+        stdio: Stdio,
+    ) -> Result<Pid, CreateProcessError> {
+        let pid = Kernel::create_process(kernel, path, parent, args, stdio).await?;
+        Kernel::start(kernel, pid);
 
         println!("Spawned process '{path}'");
 
@@ -220,9 +220,7 @@ impl<T: 'static> Kernel<T> {
         path: &str,
         parent: Pid,
         args: Box<[Box<[u8]>]>,
-        stdin: Arc<MutCell<AsyncFile>>,
-        stdout: Arc<MutCell<AsyncFile>>,
-        stderr: Arc<MutCell<AsyncFile>>,
+        stdio: Stdio,
     ) -> Result<Pid, CreateProcessError> {
         if !path.ends_with(".wasm") {
             return Err(CreateProcessError::IncorrectFileType);
@@ -235,41 +233,19 @@ impl<T: 'static> Kernel<T> {
             .and_then(|stem| stem.to_str())
             .unwrap_or("_UNKNOWN_PROGRAM");
 
-        let cwd = if parent.index() == 0 {
-            PathBuf::new()
-        } else {
-            kernel
-                .get_process(parent)
-                .unwrap()
-                .store
-                .data()
-                .current_working_directory
-                .clone()
-        };
+        // The root process has no parent to inherit from
+        let (cwd, environment) = kernel
+            .get_process(parent)
+            .map(|parent| {
+                let parent = parent.store.data();
+                (
+                    parent.current_working_directory.clone(),
+                    parent.environment.clone(),
+                )
+            })
+            .unwrap_or_default();
 
-        let environment = if parent.index() == 0 {
-            HashMap::new()
-        } else {
-            kernel
-                .get_process(parent)
-                .unwrap()
-                .store
-                .data()
-                .environment
-                .clone()
-        };
-
-        let process = Process::new(
-            kernel,
-            parent,
-            args,
-            environment,
-            label,
-            cwd,
-            stdin,
-            stdout,
-            stderr,
-        );
+        let process = Process::new(kernel, parent, args, environment, label, cwd, stdio);
 
         let wasm_process = match WasmProcess::new(kernel, binary, &kernel.engine, process).await {
             Ok(w) => w,
@@ -382,12 +358,6 @@ impl<T: 'static> Kernel<T> {
 
     // Events
 
-    /// Interns an event's name.
-    /// Interned event names are used to make handler lookups faster.
-    pub fn intern_event_name(&mut self, name: &str) -> SymbolU32 {
-        self.interned_event_names.get_or_intern(name)
-    }
-
     /// Sends the given event to the program.
     /// Event data is copied to the event itself, so programs can manipulate the address without
     /// affecting the event's data.
@@ -398,7 +368,7 @@ impl<T: 'static> Kernel<T> {
         sender: Pid,
         receiver: Pid,
     ) -> i32 {
-        let interned_name = self.interned_event_names.get_or_intern(event_name);
+        let interned_name = self.events.intern(event_name);
         let copied_data = event_data.to_owned().into_boxed_slice();
 
         let event = Event::new(copied_data, sender, interned_name);
@@ -428,30 +398,6 @@ impl<T: 'static> Kernel<T> {
         } else {
             -1
         }
-    }
-
-    /// Sets the currently handled event.
-    pub fn set_current_event(&mut self, event_ptr: *mut Event) {
-        self.current_event = NonNull::new(event_ptr);
-    }
-
-    /// Unsets the currently handled event.
-    pub fn end_current_event(&mut self) {
-        self.current_event = None;
-    }
-
-    /// Gets the currently handled event.
-    /// This is used to allow programs to access the event's data.
-    pub fn get_current_event(&self) -> Option<&Event> {
-        // SAFETY: the pointer is cleared as soon as the event's handler returns
-        self.current_event.map(|event| unsafe { event.as_ref() })
-    }
-
-    /// Gets the currently handled event's name.
-    pub fn get_event_name(&self, interned_name: SymbolU32) -> &str {
-        self.interned_event_names
-            .resolve(interned_name)
-            .unwrap_or("NO_EVENT_NAME")
     }
 
     // Proceses
@@ -516,15 +462,12 @@ mod tests {
         let kernel: &'static MutCell<Kernel<u32>> = Box::leak(Box::new(MutCell::new(
             Kernel::new(&root_dir, vec![Box::new(StateDriver)]),
         )));
-        let null = || Arc::new(MutCell::new(AsyncFile::Null));
         let pid = Kernel::create_process(
             kernel,
             "empty.wasm",
             Pid::default(),
             Box::new([]),
-            null(),
-            null(),
-            null(),
+            Stdio::null(),
         )
         .await
         .ok()
